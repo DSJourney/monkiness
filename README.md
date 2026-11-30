@@ -1,2 +1,45 @@
-# monkness
-Monkey Business
+# Monkiness
+
+Monkey business: a desktop app for tracking a job search. Applications and their history, saved job descriptions, CV fit, and a feed of new openings.
+
+Built on three rules:
+
+- **Private.** All data stays in one file on your computer. No telemetry. The interface has no network access; anything that leaves the machine goes through a single gate that asks first.
+- **Simple.** Few concepts, few dependencies, few settings.
+- **Portable.** Export is one file; import it on another machine.
+
+The full design is in [docs/PLAN.md](docs/PLAN.md).
+
+## Status
+
+Phase 0: the app opens, creates its database, and can export and import it. Features arrive phase by phase as listed in the plan.
+
+## Development
+
+Requires Node 24 or later and a Rust toolchain. On macOS the Xcode command-line tools are enough.
+
+```bash
+npm install
+npm run tauri dev      # run the app with live reload
+npm run tauri build    # produce Monkiness.app and a .dmg
+```
+
+Checks, the same ones CI runs:
+
+```bash
+npm run check && npm run lint && npm test
+cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+```
+
+## Layout
+
+| Path | What it holds |
+|---|---|
+| `src/` | The interface and all domain logic (Svelte, TypeScript) |
+| `src-tauri/src/` | The thin Rust core: database, export and import, and later the network gate |
+| `src-tauri/migrations/` | Numbered SQL files; the database records how many have been applied |
+| `docs/PLAN.md` | Decisions, data model, phases |
+
+## Where your data lives
+
+`monkiness.db` in the app-data folder (`~/Library/Application Support/com.monkiness.desktop/` on macOS). It is never inside this repository, and the ignore rules reject databases, PDFs and environment files as a second guard.

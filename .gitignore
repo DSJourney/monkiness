@@ -1,0 +1,18 @@
+node_modules
+dist
+*.local
+*.log
+.DS_Store
+.vscode
+.idea
+
+# User data never belongs in this repository. The app keeps its database in the
+# operating system's app-data folder; these rules catch accidental copies.
+*.db
+*.db-journal
+*.sqlite
+*.pdf
+*.docx
+.env
+.env.*
+!fixtures/**

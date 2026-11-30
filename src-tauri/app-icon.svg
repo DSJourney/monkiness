@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Placeholder mark: a monkey in a jester's hat. Regenerate icons with: npx tauri icon src-tauri/app-icon.svg -->
+  <rect width="1024" height="1024" rx="224" fill="#1f2a37"/>
+
+  <!-- hat points -->
+  <path d="M310 470 Q210 330 140 296 Q250 262 430 410 Z" fill="#d9483b"/>
+  <path d="M714 470 Q814 330 884 296 Q774 262 594 410 Z" fill="#2a9d8f"/>
+  <path d="M404 420 Q468 262 512 150 Q556 262 620 420 Z" fill="#f2c14e"/>
+
+  <!-- head -->
+  <circle cx="266" cy="630" r="82" fill="#8b5a3c"/>
+  <circle cx="758" cy="630" r="82" fill="#8b5a3c"/>
+  <circle cx="266" cy="630" r="44" fill="#e8c3a0"/>
+  <circle cx="758" cy="630" r="44" fill="#e8c3a0"/>
+  <circle cx="512" cy="630" r="250" fill="#8b5a3c"/>
+
+  <!-- hat band and bells -->
+  <path d="M286 486 Q512 372 738 486 L728 432 Q512 318 296 432 Z" fill="#f5efe6"/>
+  <g fill="#ffd166" stroke="#1f2a37" stroke-width="8">
+    <circle cx="140" cy="296" r="30"/>
+    <circle cx="512" cy="150" r="30"/>
+    <circle cx="884" cy="296" r="30"/>
+  </g>
+
+  <!-- face -->
+  <circle cx="430" cy="600" r="92" fill="#e8c3a0"/>
+  <circle cx="594" cy="600" r="92" fill="#e8c3a0"/>
+  <ellipse cx="512" cy="724" rx="172" ry="126" fill="#e8c3a0"/>
+  <circle cx="440" cy="604" r="26" fill="#1f2a37"/>
+  <circle cx="584" cy="604" r="26" fill="#1f2a37"/>
+  <ellipse cx="490" cy="700" rx="10" ry="14" fill="#1f2a37"/>
+  <ellipse cx="534" cy="700" rx="10" ry="14" fill="#1f2a37"/>
+  <path d="M426 760 Q512 832 598 760" fill="none" stroke="#1f2a37" stroke-width="16" stroke-linecap="round"/>
+</svg>

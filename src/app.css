@@ -1,0 +1,25 @@
+/* Base styles only. Design tokens and layout arrive with the tracker. */
+
+:root {
+  color-scheme: light dark;
+  font: 15px/1.5 system-ui, sans-serif;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-width: 44rem;
+  padding: 2rem;
+}
+
+code {
+  font-family: ui-monospace, monospace;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+button {
+  font: inherit;
+}
