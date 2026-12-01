@@ -148,7 +148,11 @@ pub fn import(conn: &mut Connection, db_path: &Path, src: &Path) -> Result<PathB
     check_importable(src)?;
 
     let stamp: String = conn
-        .query_row("SELECT strftime('%Y%m%d-%H%M%S', 'now')", [], |r| r.get(0))
+        .query_row(
+            "SELECT strftime('%Y%m%d-%H%M%S', 'now', 'localtime')",
+            [],
+            |r| r.get(0),
+        )
         .map_err(err)?;
     let backup = db_path.with_file_name(format!("monkiness-backup-{stamp}.db"));
     export(conn, &backup)?;

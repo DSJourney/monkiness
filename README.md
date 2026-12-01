@@ -12,7 +12,7 @@ The full design is in [docs/PLAN.md](docs/PLAN.md).
 
 ## Status
 
-Phase 0: the app opens, creates its database, and can export and import it. Features arrive phase by phase as listed in the plan.
+Phase 1: applications can be tracked with their event history, a status worked out from those events, search, sorting and CSV export. Data can be exported and imported as one file. Further features arrive phase by phase as listed in the plan.
 
 ## Development
 
@@ -35,11 +35,12 @@ cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings &
 
 | Path | What it holds |
 |---|---|
-| `src/` | The interface and all domain logic (Svelte, TypeScript) |
+| `src/lib/` | Domain logic with its tests: status rules, data access, table filtering, CSV, interface text |
+| `src/views/` | The screens (Svelte) |
 | `src-tauri/src/` | The thin Rust core: database, export and import, and later the network gate |
 | `src-tauri/migrations/` | Numbered SQL files; the database records how many have been applied |
 | `docs/PLAN.md` | Decisions, data model, phases |
 
 ## Where your data lives
 
-`monkiness.db` in the app-data folder (`~/Library/Application Support/com.monkiness.desktop/` on macOS). It is never inside this repository, and the ignore rules reject databases, PDFs and environment files as a second guard.
+`monkiness.db` in the app-data folder (`~/Library/Application Support/com.monkiness.desktop/` on macOS). Development builds use a separate `monkiness-dev.db` in the same folder, so building and testing never touch real data. Neither file is ever inside this repository, and the ignore rules reject databases, PDFs and environment files as a second guard.

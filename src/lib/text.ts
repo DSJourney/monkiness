@@ -2,8 +2,105 @@
 
 const en = {
   'app.name': 'Monkiness',
+  'app.development': 'Development build',
+  'app.developmentHint': 'Uses its own data, separate from yours',
+
+  'nav.tracker': 'Applications',
+  'nav.settings': 'Settings',
+
+  'tracker.count': '{shown} of {total}',
+  'tracker.search': 'Search',
+  'tracker.allStatuses': 'All statuses',
+  'tracker.add': 'Add application',
+  'tracker.exportCsv': 'Export CSV',
+  'tracker.csvSaved': 'Saved to {path}',
+  'csv.yes': 'yes',
+  'csv.no': 'no',
+  'tracker.empty.title': 'No applications yet',
+  'tracker.empty.body': 'Add a role you have applied for, or one you want to keep an eye on',
+  'tracker.noMatch': 'Nothing matches this search',
+
+  'col.company': 'Company',
+  'col.role': 'Role',
+  'col.location': 'Location',
+  'col.appliedOn': 'Applied',
+  'col.status': 'Status',
+  'col.lastActivityOn': 'Last activity',
+  'col.channel': 'Applied via',
+  'col.referral': 'Referral',
+
+  'new.title': 'New application',
+  'new.appliedHint': 'Leave the date empty to save the role for later',
+
+  'field.company': 'Company',
+  'field.role': 'Role',
+  'field.appliedOn': 'Applied on',
+  'field.location': 'Location',
+  'field.workMode': 'Work mode',
+  'field.url': 'Link',
+  'field.channel': 'Applied via',
+  'field.referral': 'Referral',
+  'field.referralHint': 'Who helped from inside',
+  'field.coverLetter': 'Cover letter sent',
+  'field.salary': 'Salary',
+  'field.notes': 'Notes',
+  'field.unset': 'Not set',
+
+  'workMode.onsite': 'On site',
+  'workMode.hybrid': 'Hybrid',
+  'workMode.remote': 'Remote',
+
+  'channel.linkedin': 'LinkedIn',
+  'channel.company_site': 'Company site',
+  'channel.referral': 'Referral',
+  'channel.recruiter': 'Recruiter',
+  'channel.other': 'Other',
+
+  'status.saved': 'Saved',
+  'status.applied': 'Applied',
+  'status.screen': 'Screening',
+  'status.assessment': 'Assessment',
+  'status.interview': 'Interview',
+  'status.offer': 'Offer',
+  'status.accepted': 'Accepted',
+  'status.rejected': 'Rejected',
+  'status.withdrawn': 'Withdrawn',
+  'status.no_reply': 'No reply',
+  'status.went_quiet': 'Went quiet',
+
+  'event.applied': 'Applied',
+  'event.response': 'Response',
+  'event.screen': 'Screening call',
+  'event.assessment': 'Assessment',
+  'event.interview': 'Interview',
+  'event.offer': 'Offer',
+  'event.accepted': 'Accepted the offer',
+  'event.rejected': 'Rejected',
+  'event.withdrawn': 'Withdrew',
+
+  'events.title': 'History',
+  'events.empty': 'Nothing has happened yet',
+  'events.date': 'Date',
+  'events.type': 'What happened',
+  'events.label': 'Label',
+  'events.labelHint': 'Round 2, hiring manager',
+  'events.notes': 'Notes',
+
+  'action.add': 'Add',
+  'action.cancel': 'Cancel',
+  'action.close': 'Close',
+  'action.delete': 'Delete',
+  'action.deleteApplication': 'Delete application',
+  'action.confirmDelete': 'Delete it and its history',
+
+  'settings.appearance': 'Appearance',
+  'theme.system': 'Match the system',
+  'theme.light': 'Light',
+  'theme.dark': 'Dark',
+  'settings.quietDays': 'Days of silence before an application counts as quiet',
+
   'data.heading': 'Your data',
-  'data.location': 'Everything is stored in one file on this computer:',
+  'data.location': 'Everything is stored in one file on this computer',
   'data.export': 'Export…',
   'data.import': 'Import…',
   'data.exported': 'Exported to {path}',
@@ -17,3 +114,13 @@ export function t(key: TextKey, values: Record<string, string | number> = {}): s
     name in values ? String(values[name]) : placeholder,
   )
 }
+
+const dateFormat = new Intl.DateTimeFormat(undefined, {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+})
+
+/** Formats an ISO date (YYYY-MM-DD) for display; an empty string when there is none. */
+export const formatDate = (iso: string | null) =>
+  iso ? dateFormat.format(new Date(`${iso}T00:00:00`)) : ''

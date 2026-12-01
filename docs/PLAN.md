@@ -2,7 +2,7 @@
 
 Monkiness ("monkey business") is a single-user desktop app for tracking a job search: applications, their history, saved job descriptions, CV fit, and a feed of new openings.
 
-**Status:** phase 0 is built (2026-11-30): the app opens, creates its database, and exports and imports it; the spike results are in section 11. v0.2 of this plan was reviewed by a second model; section 14 records what changed and why. Decisions are numbered `D…`, assumptions `A…`, remaining reviewer questions `R…`, owner questions `O…`.
+**Status:** phases 0 and 1 are built. The app opens, creates its database, exports and imports it, and tracks applications with their event history, derived status, search, sorting and CSV export. The phase 0 spike results are in section 11; phase 1 notes follow the phase table in section 9. v0.2 of this plan was reviewed by a second model; section 14 records what changed and why. Decisions are numbered `D…`, assumptions `A…`, remaining reviewer questions `R…`, owner questions `O…`.
 
 ---
 
@@ -349,6 +349,15 @@ Each phase is reviewed by the owner before the next starts. The owner chose to w
 | 4 | F4 timeline, F5 funnel | F4 and F5 checks against fixtures |
 | 5 | F6: saved searches, LinkedIn source, ATS source, dedupe, feed | F6 check |
 | 6 | Design audit, logo (a monkey in a jester's hat), signed package, passphrase export, Spanish text, short user guide | Fresh install on a second machine and import of an export |
+
+**Phase 1 notes.**
+
+- Development builds read and write `monkiness-dev.db`; only a release build touches `monkiness.db`. Building and testing can therefore never alter real data. A development build says so in its window title and in the sidebar.
+- Settings has an Appearance choice (match the system, light, dark). It switches the whole window, title bar included, and is stored with the data.
+- Every edit in the detail panel is saved when the field is left. There is no Save button and no unsaved state.
+- CSV export writes the rows as currently filtered and sorted. The file starts with a byte-order mark so Excel reads accented characters, and cells that a spreadsheet would run as formulas are neutralised.
+- The interface shows two views, Applications and Settings. The others appear in the phase that builds them, not as empty placeholders.
+- Opening a saved link in the browser is left for phase 3, where the outbound gate is built.
 
 **Repo hygiene (phase 0).** CI runs every check on each push to `main`. `.gitignore` excludes databases, exports, PDFs outside the fixtures folder, and environment files. Fixtures are synthetic: invented companies, a made-up CV. The coding agent is restricted by instruction to this one repository.
 

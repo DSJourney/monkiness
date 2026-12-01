@@ -16,6 +16,8 @@ struct Db {
 struct AppInfo {
     data_path: String,
     schema_version: usize,
+    /// True for a development build, which keeps its own data and says so on screen.
+    development: bool,
 }
 
 #[tauri::command]
@@ -23,6 +25,7 @@ fn app_info(db: State<Db>) -> Result<AppInfo, String> {
     Ok(AppInfo {
         data_path: db.path.display().to_string(),
         schema_version: db::schema_version(&db.conn.lock().unwrap())?,
+        development: cfg!(debug_assertions),
     })
 }
 
@@ -51,6 +54,26 @@ async fn export_data(app: AppHandle, db: State<'_, Db>) -> Result<Option<String>
     };
     let dest = dest.into_path().map_err(|e| e.to_string())?;
     db::export(&db.conn.lock().unwrap(), &dest)?;
+    Ok(Some(dest.display().to_string()))
+}
+
+/// Asks where to save, then writes `contents` there as a text file. Returns the path, or None if cancelled.
+#[tauri::command]
+async fn save_text_file(
+    app: AppHandle,
+    suggested_name: String,
+    contents: String,
+) -> Result<Option<String>, String> {
+    let Some(dest) = app
+        .dialog()
+        .file()
+        .set_file_name(suggested_name)
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    let dest = dest.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(&dest, contents).map_err(|e| e.to_string())?;
     Ok(Some(dest.display().to_string()))
 }
 
@@ -90,8 +113,18 @@ pub fn run() {
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
-            let path = dir.join("monkiness.db");
+            // Development builds use their own file so they can never touch real data.
+            let path = dir.join(if cfg!(debug_assertions) {
+                "monkiness-dev.db"
+            } else {
+                "monkiness.db"
+            });
             let conn = db::open(&path)?;
+            if cfg!(debug_assertions)
+                && let Some(window) = app.get_webview_window("main")
+            {
+                window.set_title("Monkiness (development)")?;
+            }
             app.manage(Db {
                 conn: Mutex::new(conn),
                 path,
@@ -103,7 +136,8 @@ pub fn run() {
             db_query,
             db_execute,
             export_data,
-            import_data
+            import_data,
+            save_text_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running Monkiness");

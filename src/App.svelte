@@ -1,55 +1,108 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core'
+  import logo from '../src-tauri/app-icon.svg'
   import { t } from './lib/text'
+  import Settings from './views/Settings.svelte'
+  import Tracker from './views/Tracker.svelte'
 
-  type AppInfo = { data_path: string; schema_version: number }
+  const views = { tracker: Tracker, settings: Settings }
+  let current = $state<keyof typeof views>('tracker')
+  const View = $derived(views[current])
 
-  let info = $state<AppInfo>()
-  let message = $state('')
-  let busy = $state(false)
-
-  async function loadInfo() {
-    info = await invoke<AppInfo>('app_info')
-  }
-
-  async function run(action: () => Promise<void>) {
-    busy = true
-    message = ''
-    try {
-      await action()
-    } catch (error) {
-      message = String(error)
-    } finally {
-      busy = false
-    }
-  }
-
-  const exportData = () =>
-    run(async () => {
-      const path = await invoke<string | null>('export_data')
-      if (path) message = t('data.exported', { path })
-    })
-
-  const importData = () =>
-    run(async () => {
-      const backup = await invoke<string | null>('import_data')
-      if (!backup) return
-      await loadInfo()
-      message = t('data.imported', { backup })
-    })
-
-  run(loadInfo)
+  let development = $state(false)
+  invoke<{ development: boolean }>('app_info').then((info) => (development = info.development))
 </script>
 
-<main>
-  <h1>{t('app.name')}</h1>
+<div class="shell">
+  <nav>
+    <div class="brand">
+      <img src={logo} alt="" width="24" height="24" />
+      {t('app.name')}
+    </div>
+    {#each ['tracker', 'settings'] as const as view (view)}
+      <button
+        class="quiet"
+        aria-current={current === view ? 'page' : undefined}
+        onclick={() => (current = view)}
+      >
+        {t(`nav.${view}`)}
+      </button>
+    {/each}
+    {#if development}
+      <p class="development">
+        {t('app.development')}
+        <span>{t('app.developmentHint')}</span>
+      </p>
+    {/if}
+  </nav>
 
-  <section>
-    <h2>{t('data.heading')}</h2>
-    <p>{t('data.location')}</p>
-    <p><code>{info?.data_path}</code></p>
-    <button onclick={exportData} disabled={busy}>{t('data.export')}</button>
-    <button onclick={importData} disabled={busy}>{t('data.import')}</button>
-    <p role="status">{message}</p>
-  </section>
-</main>
+  <main>
+    <View />
+  </main>
+</div>
+
+<style>
+  .shell {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    height: 100%;
+  }
+
+  nav {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: var(--space-4) var(--space-3);
+    background: var(--surface-sunken);
+    border-right: 1px solid var(--hairline);
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 0 var(--space-2) var(--space-5);
+    font-size: 16px;
+    font-weight: 500;
+  }
+
+  .brand img {
+    border-radius: var(--radius-small);
+  }
+
+  nav button {
+    padding: 0 var(--space-2);
+    text-align: left;
+    font-weight: 400;
+  }
+
+  nav button[aria-current] {
+    background: var(--surface-raised);
+    border-color: var(--hairline);
+    color: var(--text-1);
+    font-weight: 500;
+  }
+
+  /* Unmissable on purpose: this window does not hold the user's real data. */
+  .development {
+    margin-top: auto;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid color-mix(in srgb, var(--caution) 40%, transparent);
+    border-radius: var(--radius-control);
+    background: color-mix(in srgb, var(--caution) 12%, transparent);
+    color: var(--caution);
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
+  }
+
+  .development span {
+    display: block;
+    font-weight: 400;
+  }
+
+  main {
+    min-width: 0;
+    min-height: 0;
+  }
+</style>
