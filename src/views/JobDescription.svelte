@@ -1,0 +1,204 @@
+<script lang="ts">
+  import { getJobDescription, saveJobDescription, type JobDescription } from '../lib/documents'
+  import { htmlToMarked } from '../lib/richtext'
+  import { formatMoment, t } from '../lib/text'
+  import RichText from './RichText.svelte'
+
+  let { applicationId, title }: { applicationId: number; title: string } = $props()
+
+  type Area = { currentTarget: HTMLTextAreaElement }
+
+  let saved = $state<JobDescription | null>(null)
+  let draft = $state('')
+  let editing = $state(false)
+  let error = $state('')
+  let dialog: HTMLDialogElement
+
+  async function attempt(work: () => Promise<void>) {
+    try {
+      await work()
+      error = ''
+    } catch (cause) {
+      error = String(cause)
+    }
+  }
+
+  const load = () => attempt(async () => void (saved = await getJobDescription(applicationId)))
+
+  const save = () =>
+    attempt(async () => {
+      await saveJobDescription(applicationId, title, draft.trim())
+      saved = await getJobDescription(applicationId)
+    })
+
+  /** Puts clipboard content into the box, keeping a web page's headings, lists and bold. */
+  function paste(event: ClipboardEvent & Area) {
+    const html = event.clipboardData?.getData('text/html')
+    if (!html) return // plain text: the normal paste is right
+    event.preventDefault()
+    const area = event.currentTarget
+    let text = htmlToMarked(html)
+    if (text.includes('\n')) {
+      // Several lines pasted into the middle of one: give them lines of their own.
+      const before = area.value.slice(0, area.selectionStart)
+      const after = area.value.slice(area.selectionEnd)
+      if (before && !before.endsWith('\n')) text = `\n\n${text}`
+      if (after && !after.startsWith('\n')) text = `${text}\n\n`
+    }
+    area.setRangeText(text, area.selectionStart, area.selectionEnd, 'end')
+    draft = area.value
+  }
+
+  function open(edit: boolean) {
+    draft = saved?.text ?? ''
+    editing = edit
+    if (!dialog.open) dialog.showModal()
+  }
+
+  // Leaving edit mode by any route, Escape included, saves what was typed.
+  async function finish() {
+    if (!editing) return
+    editing = false
+    await save()
+    if (!saved) dialog.close()
+  }
+
+  load()
+</script>
+
+<section>
+  <h2>{t('jd.title')}</h2>
+  {#if saved}
+    <div class="preview selectable"><RichText text={saved.text} /></div>
+    <div class="actions">
+      <button onclick={() => open(false)}>{t('jd.showAll')}</button>
+      <button class="quiet" onclick={() => open(true)}>{t('jd.edit')}</button>
+      <span class="small">{t('jd.saved', { date: formatMoment(saved.captured_at) })}</span>
+    </div>
+  {:else}
+    <textarea
+      aria-label={t('jd.title')}
+      placeholder={t('jd.pasteHere')}
+      bind:value={draft}
+      onpaste={(event) => {
+        paste(event)
+        // Wait for a plain-text paste to land in the box before saving it.
+        setTimeout(save)
+      }}
+      onchange={save}
+    ></textarea>
+  {/if}
+  <p class="small selectable" role="alert">{error}</p>
+</section>
+
+<dialog bind:this={dialog} onclose={finish}>
+  <header>
+    <h2>{title}</h2>
+    {#if editing}
+      <button class="primary" onclick={finish}>{t('jd.done')}</button>
+    {:else}
+      <button onclick={() => open(true)}>{t('jd.edit')}</button>
+      <button class="quiet" onclick={() => dialog.close()}>{t('action.close')}</button>
+    {/if}
+  </header>
+  {#if editing}
+    <textarea aria-label={t('jd.title')} bind:value={draft} onpaste={paste}></textarea>
+    <p class="small">{t('jd.formatHint')}</p>
+  {:else if saved}
+    <div class="reader selectable"><RichText text={saved.text} /></div>
+  {/if}
+</dialog>
+
+<style>
+  section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  textarea {
+    width: 100%;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-control);
+    background: var(--surface-card);
+    resize: vertical;
+  }
+
+  section textarea {
+    min-height: 72px;
+  }
+
+  /* The first lines only, fading out; "Show all" opens the rest. */
+  .preview {
+    max-height: 180px;
+    overflow: hidden;
+    font-size: 13px;
+    mask-image: linear-gradient(to bottom, black 120px, transparent);
+  }
+
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .actions .small {
+    margin-left: auto;
+  }
+
+  dialog {
+    width: min(760px, calc(100vw - 96px));
+    height: min(820px, calc(100vh - 96px));
+    padding: 0;
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-panel);
+    background: var(--surface-card);
+    color: var(--text-1);
+  }
+
+  dialog[open] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  dialog::backdrop {
+    background: rgb(0 0 0 / 0.45);
+  }
+
+  dialog header {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-4) var(--space-5);
+    border-bottom: 1px solid var(--hairline);
+  }
+
+  dialog h2 {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 16px;
+  }
+
+  .reader {
+    flex: 1;
+    overflow: auto;
+    padding: var(--space-5) var(--space-6) var(--space-8);
+    line-height: 22px;
+  }
+
+  dialog textarea {
+    flex: 1;
+    margin: var(--space-4) var(--space-5) 0;
+    width: auto;
+    resize: none;
+    line-height: 22px;
+  }
+
+  dialog > .small {
+    padding: var(--space-2) var(--space-5) var(--space-4);
+  }
+</style>

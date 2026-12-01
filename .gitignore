@@ -16,3 +16,6 @@ dist
 .env
 .env.*
 !fixtures/**
+
+# Local tooling for the coding assistant
+.claude/

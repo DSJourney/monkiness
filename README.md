@@ -24,6 +24,8 @@ npm run tauri dev      # run the app with live reload
 npm run tauri build    # produce Monkiness.app and a .dmg
 ```
 
+To look at the interface in a browser with canned data and no desktop shell, run `npm run dev` and open `http://localhost:1420/preview.html`. Nothing is saved there.
+
 Checks, the same ones CI runs:
 
 ```bash

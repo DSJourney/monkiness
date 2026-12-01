@@ -2,7 +2,7 @@
 
 Monkiness ("monkey business") is a single-user desktop app for tracking a job search: applications, their history, saved job descriptions, CV fit, and a feed of new openings.
 
-**Status:** phases 0 and 1 are built. The app opens, creates its database, exports and imports it, and tracks applications with their event history, derived status, search, sorting and CSV export. The phase 0 spike results are in section 11; phase 1 notes follow the phase table in section 9. v0.2 of this plan was reviewed by a second model; section 14 records what changed and why. Decisions are numbered `D…`, assumptions `A…`, remaining reviewer questions `R…`, owner questions `O…`.
+**Status:** phases 0 and 1 are built, and phase 2 has begun with the job description box. The app opens, creates its database, exports and imports it, and tracks applications with their event history, derived status, search, sorting and CSV export. The phase 0 spike results are in section 11; phase 1 notes follow the phase table in section 9. v0.2 of this plan was reviewed by a second model; section 14 records what changed and why. Decisions are numbered `D…`, assumptions `A…`, remaining reviewer questions `R…`, owner questions `O…`.
 
 ---
 
@@ -358,6 +358,14 @@ Each phase is reviewed by the owner before the next starts. The owner chose to w
 - CSV export writes the rows as currently filtered and sorted. The file starts with a byte-order mark so Excel reads accented characters, and cells that a spreadsheet would run as formulas are neutralised.
 - The interface shows two views, Applications and Settings. The others appear in the phase that builds them, not as empty placeholders.
 - Opening a saved link in the browser is left for phase 3, where the outbound gate is built.
+
+**Phase 2 notes (in progress).**
+
+- Built: the job description box. One box per application, stored as a `jd` document. Text is kept as a small subset of Markdown (`# heading`, `- item`, `1. item`, `**bold**`, `*italic*`) and displayed formatted; it is edited as text in a wide reading view. This refines D14: formatting is shown, but only by building text nodes from that subset, never by rendering HTML or full Markdown.
+- Pasting from a web page converts its headings, lists, bold and italic into that subset and drops everything else. Underline becomes bold.
+- The owner asked for three sections (description, responsibilities, requirements); one box was chosen because postings do not split consistently and the later features read the whole text.
+- A browser preview with canned data (`preview.html`, served only by the development server) allows the interface to be checked without the desktop window.
+- Still to build in this phase: CV versions with PDF import, and the offline keyword match.
 
 **Repo hygiene (phase 0).** CI runs every check on each push to `main`. `.gitignore` excludes databases, exports, PDFs outside the fixtures folder, and environment files. Fixtures are synthetic: invented companies, a made-up CV. The coding agent is restricted by instruction to this one repository.
 

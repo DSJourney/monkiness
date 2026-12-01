@@ -12,6 +12,7 @@
   import { EVENT_TYPES, todayIso, type EventType } from '../lib/status'
   import { formatDate, t } from '../lib/text'
   import { toneOf } from '../lib/tracker'
+  import JobDescription from './JobDescription.svelte'
 
   let {
     application,
@@ -212,6 +213,11 @@
       <textarea value={application.notes} onchange={saveText('notes')}></textarea>
     </label>
   </section>
+
+  <JobDescription
+    applicationId={application.id}
+    title={`${application.role} · ${application.company}`}
+  />
 
   <footer>
     {#if confirmingDelete}

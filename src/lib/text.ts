@@ -86,6 +86,14 @@ const en = {
   'events.labelHint': 'Round 2, hiring manager',
   'events.notes': 'Notes',
 
+  'jd.title': 'Job description',
+  'jd.pasteHere': 'Paste the posting here',
+  'jd.showAll': 'Show all',
+  'jd.edit': 'Edit',
+  'jd.done': 'Done',
+  'jd.saved': 'Saved {date}',
+  'jd.formatHint': 'Formatting: # heading, - list item, **bold**, *italic*',
+
   'action.add': 'Add',
   'action.cancel': 'Cancel',
   'action.close': 'Close',
@@ -124,3 +132,6 @@ const dateFormat = new Intl.DateTimeFormat(undefined, {
 /** Formats an ISO date (YYYY-MM-DD) for display; an empty string when there is none. */
 export const formatDate = (iso: string | null) =>
   iso ? dateFormat.format(new Date(`${iso}T00:00:00`)) : ''
+
+/** Formats a stored UTC timestamp as a date in the user's own time zone. */
+export const formatMoment = (timestamp: string) => dateFormat.format(new Date(timestamp))
