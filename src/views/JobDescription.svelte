@@ -1,5 +1,6 @@
 <script lang="ts">
   import { getJobDescription, saveJobDescription, type JobDescription } from '../lib/documents'
+  import { formatting, shortcutHint } from '../lib/formatting'
   import { htmlToMarked } from '../lib/richtext'
   import { formatMoment, t } from '../lib/text'
   import RichText from './RichText.svelte'
@@ -90,6 +91,7 @@
     </div>
   {:else}
     <textarea
+      use:formatting
       aria-label={t('jd.title')}
       placeholder={t('jd.pasteHere')}
       bind:value={draft}
@@ -115,8 +117,9 @@
     {/if}
   </header>
   {#if editing}
-    <textarea aria-label={t('jd.title')} bind:value={draft} onpaste={paste}></textarea>
-    <p class="small">{t('jd.formatHint')}</p>
+    <textarea use:formatting aria-label={t('jd.title')} bind:value={draft} onpaste={paste}
+    ></textarea>
+    <p class="small">{t('jd.formatHint')}<br />{shortcutHint()}</p>
   {:else if saved}
     <div class="reader selectable"><RichText text={saved.text} /></div>
   {/if}

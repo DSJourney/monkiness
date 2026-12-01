@@ -2,6 +2,7 @@
   import { invoke } from '@tauri-apps/api/core'
   import logo from '../src-tauri/app-icon.svg'
   import { t } from './lib/text'
+  import ConfirmDialog from './views/ConfirmDialog.svelte'
   import Cvs from './views/Cvs.svelte'
   import Settings from './views/Settings.svelte'
   import Tracker from './views/Tracker.svelte'
@@ -41,6 +42,8 @@
     <View />
   </main>
 </div>
+
+<ConfirmDialog />
 
 <style>
   .shell {

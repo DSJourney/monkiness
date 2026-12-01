@@ -7,8 +7,10 @@
     deleteEvent,
     updateApplication,
     updateEvent,
+    type AppEvent,
     type Tracked,
   } from '../lib/applications'
+  import { confirmDelete } from '../lib/confirm.svelte'
   import { EVENT_TYPES, todayIso, type EventType } from '../lib/status'
   import { formatDate, t } from '../lib/text'
   import { toneOf } from '../lib/tracker'
@@ -25,7 +27,6 @@
   type Choice = Event & { currentTarget: HTMLSelectElement }
 
   let error = $state('')
-  let confirmingDelete = $state(false)
   let description = $state<string | null>(null)
   // Suggests the likely next event; choosing another in the list overrides it.
   let newType = $derived<EventType>(application.events.length ? 'response' : 'applied')
@@ -59,8 +60,15 @@
   const add = () => save(addEvent(application.id, newType, newDate || todayIso()))
 
   async function remove() {
+    const name = `${application.role} · ${application.company}`
+    if (!(await confirmDelete(t('confirm.application', { name })))) return
     await save(deleteApplication(application.id))
     onclose()
+  }
+
+  async function removeEvent(event: AppEvent) {
+    const name = `${t(`event.${event.type}`)}, ${formatDate(event.occurred_on)}`
+    if (await confirmDelete(t('confirm.event', { name }))) await save(deleteEvent(event.id))
   }
 </script>
 
@@ -154,7 +162,7 @@
                 save(updateEvent(event.id, 'notes', e.currentTarget.value.trim() || null))}
             ></textarea>
           </label>
-          <button class="quiet danger" onclick={() => save(deleteEvent(event.id))}>
+          <button class="quiet danger" onclick={() => removeEvent(event)}>
             {t('action.delete')}
           </button>
         </div>
@@ -231,14 +239,7 @@
   />
 
   <footer>
-    {#if confirmingDelete}
-      <button class="danger" onclick={remove}>{t('action.confirmDelete')}</button>
-      <button class="quiet" onclick={() => (confirmingDelete = false)}>{t('action.cancel')}</button>
-    {:else}
-      <button class="quiet danger" onclick={() => (confirmingDelete = true)}>
-        {t('action.deleteApplication')}
-      </button>
-    {/if}
+    <button class="quiet danger" onclick={remove}>{t('action.deleteApplication')}</button>
   </footer>
   <p class="small selectable" role="alert">{error}</p>
 </aside>

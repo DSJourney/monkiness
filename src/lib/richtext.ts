@@ -2,6 +2,7 @@
 //
 //   # Heading          - list item          1. numbered item
 //   **bold**           *italic*             a blank line ends a paragraph
+//   Two spaces before a list item indent it one level.
 //
 // It is stored as plain text and turned into blocks for display. Nothing here ever produces
 // HTML, so pasted web content cannot bring markup or scripts into the app.
@@ -11,7 +12,10 @@ export type Span = { text: string; bold: boolean; italic: boolean }
 export type Block =
   | { kind: 'heading'; spans: Span[] }
   | { kind: 'paragraph'; lines: Span[][] }
-  | { kind: 'list'; ordered: boolean; items: Span[][] }
+  | { kind: 'list'; ordered: boolean; items: { spans: Span[]; level: number }[] }
+
+/** How deep a list can be indented. */
+export const MAX_LEVEL = 3
 
 // Stands in for an escaped asterisk (\*) while the markers are being matched.
 const LITERAL_STAR = '\u0000'
@@ -65,7 +69,8 @@ export function parseMarked(text: string): Block[] {
         open = { kind: 'list', ordered, items: [] }
         blocks.push(open)
       }
-      open.items.push(parseSpans(item[1]))
+      const indent = raw.match(/^\s*/)![0].replaceAll('\t', '  ').length
+      open.items.push({ spans: parseSpans(item[1]), level: Math.min(MAX_LEVEL, indent >> 1) })
       continue
     }
 
@@ -127,9 +132,13 @@ export function htmlToMarked(html: string): string {
   }
   const children = (element: Element) => element.childNodes.forEach(walk)
 
+  let listDepth = 0
+
   function list(element: Element) {
     endParagraph()
     const start = lines.length
+    const indent = '  '.repeat(Math.min(MAX_LEVEL, listDepth))
+    listDepth += 1
     let number = 0
     for (const child of element.children) {
       if (child.tagName !== 'LI') continue
@@ -138,8 +147,10 @@ export function htmlToMarked(html: string): string {
       children(child)
       endLine()
       const at = lines.findIndex((line, index) => index >= first && line !== '')
-      if (at !== -1) lines[at] = `${element.tagName === 'OL' ? `${number}.` : '-'} ${lines[at]}`
+      if (at !== -1)
+        lines[at] = `${indent}${element.tagName === 'OL' ? `${number}.` : '-'} ${lines[at]}`
     }
+    listDepth -= 1
     // A list is one block: no blank lines inside it, one after it.
     lines.push(...lines.splice(start).filter(Boolean), '')
   }

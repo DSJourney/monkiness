@@ -94,6 +94,8 @@ const en = {
   'jd.done': 'Done',
   'jd.saved': 'Saved {date}',
   'jd.formatHint': 'Formatting: # heading, - list item, **bold**, *italic*',
+  'edit.shortcuts.mac': 'Shortcuts: ⌘B bold, ⌘I italic, Tab and ⇧Tab to indent a list item',
+  'edit.shortcuts.other': 'Shortcuts: Ctrl+B bold, Ctrl+I italic, Tab and Shift+Tab to indent a list item',
 
   'cv.import': 'Import file',
   'cv.blank': 'New from text',
@@ -138,7 +140,12 @@ const en = {
   'action.close': 'Close',
   'action.delete': 'Delete',
   'action.deleteApplication': 'Delete application',
-  'action.confirmDelete': 'Delete it and its history',
+
+  'confirm.title': 'Are you sure you want to delete this?',
+  'confirm.application': '{name} and its whole history will be removed.',
+  'confirm.event': 'The event "{name}" will be removed.',
+  'confirm.cv': 'The CV version "{name}" will be removed.',
+  'confirm.permanent': 'This cannot be undone.',
 
   'settings.appearance': 'Appearance',
   'theme.system': 'Match the system',

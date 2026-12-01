@@ -19,7 +19,7 @@
     {:else if block.kind === 'list'}
       <svelte:element this={block.ordered ? 'ol' : 'ul'}>
         {#each block.items as item, j (j)}
-          <li>{@render run(item)}</li>
+          <li class="level-{item.level}">{@render run(item.spans)}</li>
         {/each}
       </svelte:element>
     {:else}
@@ -61,6 +61,18 @@
     flex-direction: column;
     gap: var(--space-1);
     padding-left: var(--space-5);
+  }
+
+  .level-1 {
+    margin-left: var(--space-5);
+  }
+
+  .level-2 {
+    margin-left: calc(2 * var(--space-5));
+  }
+
+  .level-3 {
+    margin-left: calc(3 * var(--space-5));
   }
 
   .bold {

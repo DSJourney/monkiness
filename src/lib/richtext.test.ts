@@ -5,6 +5,7 @@ import { htmlToMarked, parseMarked, parseSpans } from './richtext'
 const plain = (text: string) => ({ text, bold: false, italic: false })
 const bold = (text: string) => ({ text, bold: true, italic: false })
 const italic = (text: string) => ({ text, bold: false, italic: true })
+const item = (text: string, level = 0) => ({ spans: [plain(text)], level })
 
 test('marks bold and italic runs inside a line', () => {
   expect(parseSpans('We need **SQL** and *some* Python')).toEqual([
@@ -39,15 +40,15 @@ test('groups lines into headings, paragraphs and lists', () => {
   expect(blocks).toEqual([
     { kind: 'heading', spans: [plain('About the role')] },
     { kind: 'paragraph', lines: [[plain('First line')], [plain('second line')]] },
-    { kind: 'list', ordered: false, items: [[plain('SQL')], [plain('Python')]] },
-    { kind: 'list', ordered: true, items: [[plain('Apply')], [plain('Interview')]] },
+    { kind: 'list', ordered: false, items: [item('SQL'), item('Python')] },
+    { kind: 'list', ordered: true, items: [item('Apply'), item('Interview')] },
   ])
 })
 
 test('accepts the bullet characters postings are pasted with', () => {
   const blocks = parseMarked('• one\n· two\n* three')
   expect(blocks).toEqual([
-    { kind: 'list', ordered: false, items: [[plain('one')], [plain('two')], [plain('three')]] },
+    { kind: 'list', ordered: false, items: [item('one'), item('two'), item('three')] },
   ])
 })
 
@@ -105,8 +106,15 @@ test('keeps marker spacing tidy when the bold element includes its surrounding s
   expect(htmlToMarked('<p>Know<b> SQL </b>well</p>')).toBe('Know **SQL** well')
 })
 
-test('a nested list stays one list', () => {
-  expect(htmlToMarked('<ul><li>Data<ul><li>SQL</li></ul></li><li>People</li></ul>')).toBe(
-    '- Data\n- SQL\n- People',
-  )
+test('a nested list stays one list and keeps its depth', () => {
+  const marked = htmlToMarked('<ul><li>Data<ul><li>SQL</li></ul></li><li>People</li></ul>')
+  expect(marked).toBe('- Data\n  - SQL\n- People')
+  expect(parseMarked(marked)).toEqual([
+    { kind: 'list', ordered: false, items: [item('Data'), item('SQL', 1), item('People')] },
+  ])
+})
+
+test('indentation sets the level of a list item, up to three deep', () => {
+  const [list] = parseMarked('- a\n  - b\n    - c\n          - d')
+  expect(list).toMatchObject({ items: [{ level: 0 }, { level: 1 }, { level: 2 }, { level: 3 }] })
 })

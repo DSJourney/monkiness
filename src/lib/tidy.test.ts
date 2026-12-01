@@ -69,6 +69,10 @@ test('a short capitalised sentence or an acronym in a sentence is not a heading'
   expect(tidyText('I use SQL daily.\nOK.')).toBe('I use SQL daily.\nOK.')
 })
 
+test('an indented list item keeps its level', () => {
+  expect(tidyText('- Data\n  - SQL\n  • Python')).toBe('- Data\n  - SQL\n  - Python')
+})
+
 test('collapses runs of blank lines and stray spaces', () => {
   expect(tidyText('One   line\n\n\n\nAnother  ')).toBe('One line\n\nAnother')
 })

@@ -9,6 +9,7 @@ const WRAPPED_LENGTH = 40
 
 /** A short line with letters and no lower-case ones: how CVs usually set section titles. */
 function isHeading(line: string): boolean {
+  if (LIST_ITEM.test(line.trimStart())) return false // "- SQL" is an item, not a title
   const letters = line.match(/\p{L}/gu) ?? []
   return letters.length >= 3 && line.length <= 48 && !/\p{Ll}/u.test(line) && !/[.,;]$/.test(line)
 }
@@ -18,7 +19,7 @@ const openParens = (line: string) =>
 
 /** Whether `next` reads as the rest of `line`, cut off by the edge of the page. */
 function continues(line: string, next: string): boolean {
-  if (LIST_ITEM.test(next) || next.startsWith('#') || isHeading(next)) return false
+  if (LIST_ITEM.test(next.trimStart()) || next.startsWith('#') || isHeading(next)) return false
   // A line the page cut short is a long one, and what follows is not an entry of its own.
   const midSentence =
     /^\p{Ll}/u.test(next) && line.length >= WRAPPED_LENGTH && !/^[^:]{1,30}:\s/.test(next)
@@ -31,9 +32,12 @@ function continues(line: string, next: string): boolean {
 }
 
 export function tidyText(text: string): string {
-  const lines = text
-    .split('\n')
-    .map((line) => line.replace(/\s+/g, ' ').trim().replace(BULLET, '- '))
+  const lines = text.split('\n').map((raw) => {
+    const line = raw.replace(/\s+/g, ' ').trim().replace(BULLET, '- ')
+    // A list item keeps the indentation that sets its level.
+    const indent = LIST_ITEM.test(line) ? raw.match(/^\s*/)![0].replaceAll('\t', '  ') : ''
+    return indent + line
+  })
 
   const out: string[] = []
   for (const line of lines) {

@@ -1,6 +1,8 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core'
+  import { confirmDelete } from '../lib/confirm.svelte'
   import { addCv, deleteCv, getCvText, importCv, listCvs, updateCv, type Cv } from '../lib/cv'
+  import { formatting, shortcutHint } from '../lib/formatting'
   import { todayIso } from '../lib/status'
   import { formatDate, formatMoment, t } from '../lib/text'
   import { tidyText } from '../lib/tidy'
@@ -102,6 +104,7 @@
 
   const remove = (cv: Cv) =>
     attempt(async () => {
+      if (!(await confirmDelete(t('confirm.cv', { name: cv.title })))) return
       await deleteCv(cv.id)
       await select(undefined)
       await reload()
@@ -179,8 +182,10 @@
           </div>
 
           {#if editing}
-            <textarea aria-label={t('cv.text')} bind:value={draft}></textarea>
-            <p class="small">{selected.used_by ? t('cv.sentHint') : t('cv.tidyHint')}</p>
+            <textarea use:formatting aria-label={t('cv.text')} bind:value={draft}></textarea>
+            <p class="small">
+              {selected.used_by ? t('cv.sentHint') : t('cv.tidyHint')}<br />{shortcutHint()}
+            </p>
             <footer>
               {#if !selected.used_by}
                 <button class="primary" disabled={busy || !unsaved} onclick={() => save(selected)}>
