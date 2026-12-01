@@ -1,12 +1,20 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core'
   import { getQuietDays, setQuietDays } from '../lib/applications'
-  import { getTheme, setTheme, THEMES, type Theme } from '../lib/settings'
+  import {
+    getIgnoredTerms,
+    getTheme,
+    setIgnoredTerms,
+    setTheme,
+    THEMES,
+    type Theme,
+  } from '../lib/settings'
   import { t } from '../lib/text'
 
   let dataPath = $state('')
   let quietDays = $state<number>()
   let theme = $state<Theme>('system')
+  let ignoredTerms = $state(0)
   let message = $state('')
   let busy = $state(false)
 
@@ -14,6 +22,7 @@
     dataPath = (await invoke<{ data_path: string }>('app_info')).data_path
     quietDays = await getQuietDays()
     theme = await getTheme()
+    ignoredTerms = (await getIgnoredTerms()).size
   }
 
   async function run(action: () => Promise<void>) {
@@ -72,6 +81,17 @@
       <input type="number" min="1" max="365" value={quietDays} onchange={saveQuietDays} />
     </label>
   </section>
+
+  {#if ignoredTerms}
+    <section>
+      <p>{t('settings.ignoredTerms', { n: ignoredTerms })}</p>
+      <div class="actions">
+        <button onclick={() => run(() => setIgnoredTerms(new Set()).then(load))}>
+          {t('settings.clearIgnored')}
+        </button>
+      </div>
+    </section>
+  {/if}
 
   <section>
     <h2>{t('data.heading')}</h2>

@@ -4,7 +4,16 @@
   import { formatMoment, t } from '../lib/text'
   import RichText from './RichText.svelte'
 
-  let { applicationId, title }: { applicationId: number; title: string } = $props()
+  let {
+    applicationId,
+    title,
+    onloaded,
+  }: {
+    applicationId: number
+    title: string
+    /** Told the saved text whenever it is read or changed; null when there is none. */
+    onloaded: (text: string | null) => void
+  } = $props()
 
   type Area = { currentTarget: HTMLTextAreaElement }
 
@@ -23,12 +32,16 @@
     }
   }
 
-  const load = () => attempt(async () => void (saved = await getJobDescription(applicationId)))
+  const load = () =>
+    attempt(async () => {
+      saved = await getJobDescription(applicationId)
+      onloaded(saved?.text ?? null)
+    })
 
   const save = () =>
     attempt(async () => {
       await saveJobDescription(applicationId, title, draft.trim())
-      saved = await getJobDescription(applicationId)
+      await load()
     })
 
   /** Puts clipboard content into the box, keeping a web page's headings, lists and bold. */

@@ -2,10 +2,11 @@
   import { invoke } from '@tauri-apps/api/core'
   import logo from '../src-tauri/app-icon.svg'
   import { t } from './lib/text'
+  import Cvs from './views/Cvs.svelte'
   import Settings from './views/Settings.svelte'
   import Tracker from './views/Tracker.svelte'
 
-  const views = { tracker: Tracker, settings: Settings }
+  const views = { tracker: Tracker, cvs: Cvs, settings: Settings }
   let current = $state<keyof typeof views>('tracker')
   const View = $derived(views[current])
 
@@ -19,7 +20,7 @@
       <img src={logo} alt="" width="24" height="24" />
       {t('app.name')}
     </div>
-    {#each ['tracker', 'settings'] as const as view (view)}
+    {#each ['tracker', 'cvs', 'settings'] as const as view (view)}
       <button
         class="quiet"
         aria-current={current === view ? 'page' : undefined}

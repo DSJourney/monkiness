@@ -335,4 +335,9 @@
   table.compact .extra {
     display: none;
   }
+
+  /* With the panel open the table is narrow: long names give way before the status does. */
+  table.compact td {
+    max-width: 168px;
+  }
 </style>

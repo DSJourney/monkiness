@@ -2,7 +2,7 @@
 
 Monkiness ("monkey business") is a single-user desktop app for tracking a job search: applications, their history, saved job descriptions, CV fit, and a feed of new openings.
 
-**Status:** phases 0 and 1 are built, and phase 2 has begun with the job description box. The app opens, creates its database, exports and imports it, and tracks applications with their event history, derived status, search, sorting and CSV export. The phase 0 spike results are in section 11; phase 1 notes follow the phase table in section 9. v0.2 of this plan was reviewed by a second model; section 14 records what changed and why. Decisions are numbered `D…`, assumptions `A…`, remaining reviewer questions `R…`, owner questions `O…`.
+**Status:** phases 0, 1 and 2 are built: tracking, job descriptions, CV versions and the offline CV match. Phase 3 (the outbound gate and the model-based features) is next. The app opens, creates its database, exports and imports it, and tracks applications with their event history, derived status, search, sorting and CSV export. The phase 0 spike results are in section 11; phase 1 notes follow the phase table in section 9. v0.2 of this plan was reviewed by a second model; section 14 records what changed and why. Decisions are numbered `D…`, assumptions `A…`, remaining reviewer questions `R…`, owner questions `O…`.
 
 ---
 
@@ -359,13 +359,19 @@ Each phase is reviewed by the owner before the next starts. The owner chose to w
 - The interface shows two views, Applications and Settings. The others appear in the phase that builds them, not as empty placeholders.
 - Opening a saved link in the browser is left for phase 3, where the outbound gate is built.
 
-**Phase 2 notes (in progress).**
+**Phase 2 notes.**
 
 - Built: the job description box. One box per application, stored as a `jd` document. Text is kept as a small subset of Markdown (`# heading`, `- item`, `1. item`, `**bold**`, `*italic*`) and displayed formatted; it is edited as text in a wide reading view. This refines D14: formatting is shown, but only by building text nodes from that subset, never by rendering HTML or full Markdown.
 - Pasting from a web page converts its headings, lists, bold and italic into that subset and drops everything else. Underline becomes bold.
 - The owner asked for three sections (description, responsibilities, requirements); one box was chosen because postings do not split consistently and the later features read the whole text.
 - A browser preview with canned data (`preview.html`, served only by the development server) allows the interface to be checked without the desktop window.
-- Still to build in this phase: CV versions with PDF import, and the offline keyword match.
+- CV text is read in a formatted view and edited on request. Unlike the application panel, edits are saved explicitly: Save, Save as new version, or Discard. A version already sent with an application is never overwritten; its edits can only become a new version.
+- "Tidy up" makes extracted text readable offline: it marks all-caps section titles as headings, turns bullet glyphs into list items and rejoins lines the page width broke. It never changes, adds or drops a word, which a test asserts. PDFs are tidied on import. Restructuring that needs understanding (columns merged into one line, for example) is left to an optional model-based clean-up in phase 3, to be accepted only if the words are unchanged.
+- CV versions live in their own view. A version is imported from a PDF, Markdown or text file, or started blank and pasted into. A PDF's original file is kept and can be saved back out; its extracted text is shown for correction, because that text is what every comparison reads. A version recorded as sent cannot be deleted.
+- Files reach the database as `{ "bytes": [...] }` parameters and are stored as BLOBs. They never come back through the generic query command; a dedicated command writes one to a place chosen in a native dialog.
+- The offline match keeps a term from the posting when it reads as a name (SQL, Python, Power BI, B2B, Node.js) or when the posting repeats it, drops English and Spanish grammar and posting filler, and looks each term up in the CV ignoring case, accents and plural. Terms can be ignored for good; Settings clears the list. Nothing is stored: the match is recomputed when the panel opens.
+- Known limit of the match: a tool written in lower case and mentioned once ("dbt") is not picked up, and synonyms are not recognised. Both are left to the model-based check.
+- A10 (reading order of two-column PDFs) is only confirmed on a hand-made test file, which stores its columns in reading order. Real CVs made by word processors and design tools still need checking by the owner.
 
 **Repo hygiene (phase 0).** CI runs every check on each push to `main`. `.gitignore` excludes databases, exports, PDFs outside the fixtures folder, and environment files. Fixtures are synthetic: invented companies, a made-up CV. The coding agent is restricted by instruction to this one repository.
 

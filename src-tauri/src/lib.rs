@@ -77,6 +77,22 @@ async fn save_text_file(
     Ok(Some(dest.display().to_string()))
 }
 
+/// Asks where to save, then writes out the original file kept with a document.
+#[tauri::command]
+async fn save_document_file(
+    app: AppHandle,
+    db: State<'_, Db>,
+    id: i64,
+) -> Result<Option<String>, String> {
+    let (name, contents) = db::document_file(&db.conn.lock().unwrap(), id)?;
+    let Some(dest) = app.dialog().file().set_file_name(name).blocking_save_file() else {
+        return Ok(None);
+    };
+    let dest = dest.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(&dest, contents).map_err(|e| e.to_string())?;
+    Ok(Some(dest.display().to_string()))
+}
+
 /// Asks for a file, confirms, then replaces all data with it. Returns the backup path, or None if cancelled.
 #[tauri::command]
 async fn import_data(app: AppHandle, db: State<'_, Db>) -> Result<Option<String>, String> {
@@ -137,7 +153,8 @@ pub fn run() {
             db_execute,
             export_data,
             import_data,
-            save_text_file
+            save_text_file,
+            save_document_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running Monkiness");

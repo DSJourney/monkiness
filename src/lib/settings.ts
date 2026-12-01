@@ -27,3 +27,11 @@ export async function setTheme(theme: Theme) {
   await setSetting('theme', theme)
   await applyTheme(theme)
 }
+
+/** Terms the user has asked CV matches to leave out, as normalised keys (see terms.ts). */
+export async function getIgnoredTerms(): Promise<Set<string>> {
+  return new Set(JSON.parse((await getSetting('ignored_terms')) ?? '[]') as string[])
+}
+
+export const setIgnoredTerms = (terms: ReadonlySet<string>) =>
+  setSetting('ignored_terms', JSON.stringify([...terms].sort()))

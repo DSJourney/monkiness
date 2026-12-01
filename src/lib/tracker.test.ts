@@ -16,6 +16,7 @@ function row(id: number, company: string, status: Status, appliedOn: string | nu
     cover_letter: 0,
     salary_note: null,
     notes: id === 3 ? 'Met the team at a conference' : null,
+    cv_id: null,
     events: [],
     summary: { status, stage: null, appliedOn, lastActivityOn: appliedOn },
   }

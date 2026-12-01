@@ -12,6 +12,7 @@
   import { EVENT_TYPES, todayIso, type EventType } from '../lib/status'
   import { formatDate, t } from '../lib/text'
   import { toneOf } from '../lib/tracker'
+  import CvMatch from './CvMatch.svelte'
   import JobDescription from './JobDescription.svelte'
 
   let {
@@ -25,6 +26,7 @@
 
   let error = $state('')
   let confirmingDelete = $state(false)
+  let description = $state<string | null>(null)
   // Suggests the likely next event; choosing another in the list overrides it.
   let newType = $derived<EventType>(application.events.length ? 'response' : 'applied')
   let newDate = $state(todayIso())
@@ -217,6 +219,15 @@
   <JobDescription
     applicationId={application.id}
     title={`${application.role} · ${application.company}`}
+    onloaded={(text) => (description = text)}
+  />
+
+  <CvMatch
+    applicationId={application.id}
+    cvId={application.cv_id}
+    {description}
+    names={`${application.company} ${application.location ?? ''}`}
+    {onchange}
   />
 
   <footer>

@@ -21,6 +21,7 @@ const application = (id: number, company: string, role: string, location: string
   cover_letter: id % 2,
   salary_note: null,
   notes: null,
+  cv_id: id === 1 ? 1 : null,
 })
 
 const applications = [
@@ -68,10 +69,33 @@ You will join a team of six analysts and report to the **head of data**.
 1. Send your CV
 2. A 30-minute call with the recruiter`
 
+// Shaped like text straight out of a PDF, so "Tidy up" has something to do.
+const cv = `ALEX EXAMPLE
+Senior Data Analyst
+EXPERIENCE
+Northwind Labs – Lisbon (2022 – 2026)
+• Built dashboards and reporting in Looker and SQL for commercial teams and
+presented them to senior stakeholders
+• Ran experiments with product managers
+• Mentored junior analysts
+EDUCATION
+Exchange Program (Statistics & Economics) – Example University –
+Springfield (2011)
+COMPUTING SKILLS
+SQL: Advanced (PostgreSQL)
+R: Advanced
+dbt: Intermediate`
+
 function rows(sql: string, params: unknown[]) {
+  if (sql.includes("d.kind = 'cv'"))
+    return [
+      { id: 1, title: 'cv-december.pdf', captured_at: new Date().toISOString(), has_file: 1, used_by: 1 },
+      { id: 2, title: 'CV, shorter version', captured_at: new Date().toISOString(), has_file: 0, used_by: 0 },
+    ]
+  if (sql.startsWith('SELECT text FROM documents')) return [{ text: cv }]
   if (sql.includes('FROM applications')) return applications
   if (sql.includes('FROM events')) return [...events].reverse()
-  if (sql.includes('FROM documents') && params[0] === 1)
+  if (sql.includes("kind = 'jd'") && params[0] === 1)
     return [{ id: 1, text: description, captured_at: new Date().toISOString() }]
   return []
 }

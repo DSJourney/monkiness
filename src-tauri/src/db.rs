@@ -67,6 +67,17 @@ fn bind(params: &[Json]) -> Result<Vec<rusqlite::types::Value>, String> {
                 .or_else(|| n.as_f64().map(Value::Real))
                 .ok_or_else(|| format!("unsupported number: {n}")),
             Json::String(s) => Ok(Value::Text(s.clone())),
+            // A file's contents arrive as {"bytes": [..]} and are stored as a BLOB.
+            Json::Object(map) if map.len() == 1 && map.contains_key("bytes") => map["bytes"]
+                .as_array()
+                .and_then(|bytes| {
+                    bytes
+                        .iter()
+                        .map(|b| b.as_u64().and_then(|n| u8::try_from(n).ok()))
+                        .collect::<Option<Vec<u8>>>()
+                })
+                .map(Value::Blob)
+                .ok_or_else(|| "bytes must be a list of numbers from 0 to 255".to_string()),
             other => Err(format!("unsupported parameter: {other}")),
         })
         .collect()
@@ -105,6 +116,28 @@ pub fn execute(conn: &Connection, sql: &str, params: &[Json]) -> Result<Executed
         rows_affected,
         last_insert_id: conn.last_insert_rowid(),
     })
+}
+
+/// The original file kept with a document (a CV as it was imported), with a name to save it under.
+pub fn document_file(conn: &Connection, id: i64) -> Result<(String, Vec<u8>), String> {
+    let (title, mime, raw): (String, Option<String>, Option<Vec<u8>>) = conn
+        .query_row(
+            "SELECT title, mime, raw FROM documents WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .map_err(err)?;
+    let raw = raw.ok_or("This document has no original file.")?;
+    let extension = match mime.as_deref() {
+        Some("application/pdf") => ".pdf",
+        _ => "",
+    };
+    let name = if title.to_lowercase().ends_with(extension) {
+        title
+    } else {
+        format!("{title}{extension}")
+    };
+    Ok((name, raw))
 }
 
 /// Writes a consistent copy of the whole database to `dest`, replacing any file there.
@@ -241,6 +274,28 @@ mod tests {
             Json::Object(rows[0].clone()),
             json!({"i": 7, "f": 1.5, "t": "señor", "n": null, "b": 1})
         );
+    }
+
+    #[test]
+    fn a_file_is_stored_and_read_back_byte_for_byte() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = open(&dir.path().join("a.db")).unwrap();
+        let id = execute(
+            &conn,
+            "INSERT INTO documents (kind, title, text, raw, mime) VALUES ('cv', 'My CV', 'text', ?1, 'application/pdf')",
+            &[json!({"bytes": [37, 80, 68, 70, 0, 255]})],
+        )
+        .unwrap()
+        .last_insert_id;
+
+        assert_eq!(
+            document_file(&conn, id).unwrap(),
+            ("My CV.pdf".to_string(), vec![37, 80, 68, 70, 0, 255])
+        );
+        // A BLOB never travels through query(); it reads as null there.
+        let rows = query(&conn, "SELECT raw FROM documents", &[]).unwrap();
+        assert_eq!(rows[0]["raw"], Json::Null);
+        assert!(execute(&conn, "SELECT ?1", &[json!({"bytes": [256]})]).is_err());
     }
 
     #[test]

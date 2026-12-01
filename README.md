@@ -12,7 +12,7 @@ The full design is in [docs/PLAN.md](docs/PLAN.md).
 
 ## Status
 
-Phase 1: applications can be tracked with their event history, a status worked out from those events, search, sorting and CSV export. Data can be exported and imported as one file. Further features arrive phase by phase as listed in the plan.
+Phase 2: applications can be tracked with their event history, a status worked out from those events, search, sorting and CSV export. Each can hold its job description and the CV version sent, with an offline check of which terms from the posting the CV contains. Data can be exported and imported as one file. Further features arrive phase by phase as listed in the plan.
 
 ## Development
 
@@ -41,6 +41,7 @@ cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings &
 | `src/views/` | The screens (Svelte) |
 | `src-tauri/src/` | The thin Rust core: database, export and import, and later the network gate |
 | `src-tauri/migrations/` | Numbered SQL files; the database records how many have been applied |
+| `fixtures/` | Invented files used for testing, such as a made-up CV |
 | `docs/PLAN.md` | Decisions, data model, phases |
 
 ## Where your data lives

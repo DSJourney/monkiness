@@ -17,6 +17,8 @@ export type Application = {
   cover_letter: number
   salary_note: string | null
   notes: string | null
+  /** The CV version sent, if recorded. */
+  cv_id: number | null
 }
 
 export type AppEvent = {
@@ -34,7 +36,7 @@ type EditableField = Exclude<keyof Application, 'id'>
 type EditableEventField = Exclude<keyof AppEvent, 'id' | 'application_id'>
 
 const APPLICATION_COLUMNS =
-  'id, company, role, location, work_mode, url, channel, referral, cover_letter, salary_note, notes'
+  'id, company, role, location, work_mode, url, channel, referral, cover_letter, salary_note, notes, cv_id'
 
 /** Every application with its events (newest first) and its derived status. */
 export async function loadTracked(today: string, quietDays: number): Promise<Tracked[]> {

@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 
-export type Param = string | number | boolean | null
+/** `{ bytes }` stores a file's contents; such a column is never returned by `query`. */
+export type Param = string | number | boolean | null | { bytes: number[] }
 
 export const query = <Row>(sql: string, params: Param[] = []) =>
   invoke<Row[]>('db_query', { sql, params })
