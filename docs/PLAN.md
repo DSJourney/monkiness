@@ -26,6 +26,7 @@ Non-goals: multi-user, sync, cloud backup, mobile, auto-applying, auto-messaging
 | F2 | Saved job descriptions, CV versions, fit check (offline + LLM) | Yes |
 | F3 | LLM help: company summary, skills to develop across applications | Yes |
 | — | Match score per application, from the fit check | Yes |
+| — | Company dossier: a deeper look at one company, from several sources | Idea, not scheduled; see section 6 |
 | F4 | Timeline of activity (all event types) | Yes |
 | F5 | Funnel (Sankey) | Yes |
 | F6 | Opportunities feed from saved searches | Yes, behind a feasibility spike |
@@ -207,6 +208,40 @@ Across everything applied for, what keeps coming up that the CV does not show. T
 This replaces the per-application "learning suggestions" of earlier versions of this plan: a gap that shows up once is rarely worth a course; one that shows up in most postings is.
 
 Done when: on fixtures with a known repeated gap, that gap ranks first with the right count, and a reference the model invents is dropped.
+
+### Company dossier (idea, not scheduled)
+
+Raised by the owner on 2026-12-02 and recorded here as an idea with a first assessment. Nothing below is committed to a phase.
+
+**The idea.** For a company applied to, one page that gathers what matters before an interview: where it is, what it sells and to whom, its value proposition, its lines of business, its finances at a high level, the challenges it faces. Three ways of filling it were proposed: notes the user writes; a model connected to outside tools (the company website, a financial data service such as Bloomberg, discussion sites such as Reddit), possibly through MCP servers; and a free-form box for what the user has learned in conversations with people at the company, which a model then summarises into the dossier.
+
+**Assessment.** Worth building, and most useful at the moment an application reaches a screen or interview, not for every application. It extends the company summary already in F3, which becomes its first slice. The parts differ a great deal in how feasible they are.
+
+| Part | Feasible? | Notes |
+|---|---|---|
+| Notes per company, in fixed sections plus free text | Yes, easily | Needs a place to keep things per company. Today a company is only a name typed on each application, so this is a schema change. |
+| Website analysis | Yes | Uses the page fetch already planned for phase 3, with approval per host. A few pages (home, about, products, careers) go to the model, which fills fixed fields and quotes its source for each, checked by the app as fit check quotes are. Sites drawn entirely by scripts return little text. A company's own site will not name its challenges, so that field is the model's inference and must be labelled as such. |
+| Conversation notes summarised into the dossier | Yes | The raw notes stay as written; the summary is a separate, derived entry. These notes can name people and repeat things said in confidence, so the send confirmation matters more here than anywhere else, and a model on this computer is the better choice for this step. |
+| Public facts (headquarters, founding year, headcount, industry) | Probably | Wikidata has a free interface with no key and covers most mid-sized and large companies. To be checked in a spike. |
+| Finances of listed companies | Partly | The United States regulator publishes filings through a free interface (EDGAR); it asks callers to identify themselves with a contact address, which is a privacy choice for the owner. Other countries vary. An annual report can always be imported as a PDF and summarised. |
+| Finances of private companies | Mostly no | Most employers are private and publish little. Some national registers are free, many charge, and coverage is uneven. |
+| Bloomberg | No | Its data is sold under professional licences priced far beyond a personal tool. Share price, which free sources do offer, says little that helps in an interview. |
+| Reddit and similar sites | Not by scraping | Reading them without their official interface breaks their terms and gets blocked, the same line this plan draws for LinkedIn. Their official interface needs a registered key and has not been checked. The simple route is the one already chosen for looking up people: a prepared search link that opens in the browser, with anything useful pasted into the notes. |
+| A model that calls tools itself (MCP) | Possible, not recommended | See below. |
+
+**Why not give the model tools.** Today the model can only read what it is sent and write an answer, so text planted in a posting or web page can at worst skew an analysis. A model that chooses its own tool calls, while reading pages the app does not control, can be steered by such text into sending the CV or the notes somewhere else. Each MCP server is also another program or service to trust, install and keep running on every machine, which works against all three principles of this plan. The same results come from a fixed sequence the app controls: the app fetches from hosts the user approved, the model reads, the app checks. For research that really needs a model browsing freely, the user can do it in a separate assistant and paste the result into the dossier, where it is kept as a source like any other.
+
+**Shape, if built.**
+
+- One dossier per company, shared by all applications to it, with fixed sections (what it does, value proposition, lines of business, customers, locations and size, finances, challenges, questions to ask) and free notes.
+- Every statement carries where it came from (the website, a register, the user's notes, the model's inference) and when, so hearsay and inference never read as fact, and a stale dossier is visibly stale.
+- A first version would be notes, website analysis and search links. Public facts and listed-company finances would be a second step after a spike. Bloomberg, scraping discussion sites and a tool-calling model are left out.
+
+**Open questions for the owner.**
+
+- Is the main use interview preparation, or choosing where to apply? The first needs depth on a few companies, the second a quick view of many.
+- Would notes from conversations ever go to a hosted model, or only to one on this computer?
+- Are the companies of interest mostly listed or mostly private? That decides whether the finance sources are worth a spike.
 
 ### F4 Timeline
 
