@@ -9,6 +9,7 @@ export const SORT_KEYS = [
   'location',
   'appliedOn',
   'status',
+  'fit',
   'lastActivityOn',
   'channel',
   'referral',
@@ -54,6 +55,8 @@ function sortValue(row: Tracked, key: SortKey): string | number | null {
       return row.summary.lastActivityOn
     case 'status':
       return STATUS_ORDER.indexOf(row.summary.status)
+    case 'fit':
+      return row.fit?.score ?? null
     default:
       return row[key]?.toLowerCase() ?? null
   }

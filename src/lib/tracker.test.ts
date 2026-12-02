@@ -19,6 +19,7 @@ function row(id: number, company: string, status: Status, appliedOn: string | nu
     cv_id: null,
     events: [],
     summary: { status, stage: null, appliedOn, lastActivityOn: appliedOn },
+    fit: id === 3 ? null : { score: id === 1 ? 0.5 : 0.75, stale: false },
   }
 }
 
@@ -60,4 +61,9 @@ test('searches company and notes, ignoring case and surrounding spaces', () => {
   expect(ids(view({ search: ' ACME ' }))).toEqual([2])
   expect(ids(view({ search: 'conference' }))).toEqual([3])
   expect(ids(view({ search: 'nothing matches' }))).toEqual([])
+})
+
+test('sorts by match score and keeps rows without one last in both directions', () => {
+  expect(ids(view({ sortKey: 'fit' }))).toEqual([1, 2, 3])
+  expect(ids(view({ sortKey: 'fit', descending: true }))).toEqual([2, 1, 3])
 })

@@ -3,7 +3,7 @@
   import { getQuietDays, loadTracked, type Tracked } from '../lib/applications'
   import { toCsv } from '../lib/csv'
   import { todayIso } from '../lib/status'
-  import { formatDate, t } from '../lib/text'
+  import { formatDate, formatPercent, t } from '../lib/text'
   import { STATUS_ORDER, toneOf, visibleRows, type SortKey, type View } from '../lib/tracker'
   import ApplicationPanel from './ApplicationPanel.svelte'
   import NewApplication from './NewApplication.svelte'
@@ -14,6 +14,7 @@
     { key: 'role' },
     { key: 'location', extra: true },
     { key: 'status' },
+    { key: 'fit' },
     { key: 'appliedOn' },
     { key: 'lastActivityOn', extra: true },
     { key: 'channel', extra: true },
@@ -60,6 +61,7 @@
       t('field.location'),
       t('field.workMode'),
       t('col.status'),
+      t('col.fit'),
       t('field.appliedOn'),
       t('col.lastActivityOn'),
       t('field.channel'),
@@ -75,6 +77,7 @@
       row.location,
       row.work_mode && t(`workMode.${row.work_mode}`),
       t(`status.${row.summary.status}`),
+      row.fit && formatPercent(row.fit.score),
       row.summary.appliedOn,
       row.summary.lastActivityOn,
       row.channel && t(`channel.${row.channel}`),
@@ -179,6 +182,13 @@
                   <span class="status" data-tone={toneOf(row.summary.status)}>
                     {t(`status.${row.summary.status}`)}
                   </span>
+                </td>
+                <td
+                  class="fit"
+                  class:stale={row.fit?.stale}
+                  title={row.fit?.stale ? t('fit.stale') : undefined}
+                >
+                  {row.fit ? formatPercent(row.fit.score) : ''}
                 </td>
                 <td class="secondary">{formatDate(row.summary.appliedOn)}</td>
                 <td class="extra secondary">{formatDate(row.summary.lastActivityOn)}</td>
@@ -322,6 +332,15 @@
 
   .company button:hover:not(:disabled) {
     background: transparent;
+  }
+
+  .fit {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Out of date: the documents have changed since the check. */
+  .fit.stale {
+    color: var(--text-3);
   }
 
   tbody tr:hover {

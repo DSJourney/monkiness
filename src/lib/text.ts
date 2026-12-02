@@ -26,6 +26,7 @@ const en = {
   'col.location': 'Location',
   'col.appliedOn': 'Applied',
   'col.status': 'Status',
+  'col.fit': 'Fit',
   'col.lastActivityOn': 'Last activity',
   'col.channel': 'Applied via',
   'col.referral': 'Referral',
@@ -135,6 +136,84 @@ const en = {
   'match.ignore': 'Ignore {term} in every match',
   'match.caveat': 'A word-for-word check. It cannot tell when two different words mean the same thing',
 
+  'fit.title': 'Fit check',
+  'fit.needsModel': 'Set up a language model in Settings to run a fit check',
+  'fit.needsBoth': 'A fit check needs the job description and a CV sent',
+  'fit.run': 'Run fit check',
+  'fit.rerun': 'Run again',
+  'fit.confirmTitle': 'Send this to {host}?',
+  'fit.confirmBody':
+    'Everything below leaves your computer and is handled under the provider\u2019s own terms.',
+  'fit.send': 'Send',
+  'fit.yourDocuments': 'Your documents',
+  'fit.instructions': 'The instructions sent with them',
+  'fit.waiting': 'Waiting for {model}, {seconds}s',
+  'fit.score': 'Fit: {percent}',
+  'fit.stale':
+    'The job description or the CV sent has changed since this check. Run it again to update the score',
+  'fit.mustHaves': 'Must-haves covered: {score} of {total}',
+  'fit.niceToHaves': 'Nice-to-haves covered: {score} of {total}',
+  'fit.meta': '{model}, {date}',
+  'fit.usage': '{input} tokens read, {output} written',
+  'fit.cost': 'about {cost}',
+  'fit.usageHint':
+    'Tokens are the units the provider bills by: what it read (your documents and the instructions) and what it wrote. The cost is an estimate from the prices in Settings',
+  'fit.showAll': 'Show all',
+  'fit.requirements': 'Requirements',
+  'fit.suggestions': 'Suggested changes to your CV',
+  'fit.warnings': 'Warnings',
+  'fit.status.met': 'Met',
+  'fit.status.partial': 'Partly met',
+  'fit.status.missing': 'Missing',
+  'fit.status.unclear': 'Unclear',
+  'fit.kind.must_have': 'Must have',
+  'fit.kind.nice_to_have': 'Nice to have',
+  'fit.kind.responsibility': 'Responsibility',
+  'fit.suggestion.reword': 'Reword',
+  'fit.suggestion.reorder': 'Reorder',
+  'fit.suggestion.quantify': 'Add numbers',
+  'fit.suggestion.cut': 'Cut',
+  'fit.suggestion.ask': 'A question for you',
+  'fit.now': 'Now',
+  'fit.proposed': 'Proposed',
+  'fit.unverifiedQuote': 'The model quoted text that is not in your CV, so this was not counted as met',
+  'fit.unverifiedCurrent': 'The text this refers to could not be found in your CV',
+  'fit.caveat':
+    'Written by a language model. Check it against the posting and your CV. Scores from different models cannot be compared',
+
+  'llm.heading': 'Language model',
+  'llm.intro':
+    'Optional. It is used only when you run a fit check or another analysis yourself; nothing is sent until you do',
+  'llm.provider': 'Provider',
+  'llm.provider.mistral': 'Mistral',
+  'llm.provider.local': 'On this computer (Ollama)',
+  'llm.provider.other': 'Other',
+  'llm.address': 'Address',
+  'llm.model': 'Model',
+  'llm.key': 'API key',
+  'llm.keySaved': 'Saved. Leave empty to keep it',
+  'llm.keyHint': 'Kept in the system keychain, never in the database or an export',
+  'llm.save': 'Save',
+  'llm.remove': 'Remove',
+  'llm.hosted': 'Using {model} at {host}. What you analyse leaves this computer',
+  'llm.local': 'Using {model} on this computer. Nothing you analyse leaves it',
+  'llm.priceInput': 'Price per million tokens read (US$)',
+  'llm.priceOutput': 'Price per million tokens written (US$)',
+  'llm.priceHint':
+    'Optional. Copy both from the pricing page of your provider for {model}. They are only used to estimate what each check cost',
+  'llm.dataHint':
+    'Check the data-use setting in your provider account. Some plans use what you send to train models unless you opt out',
+
+  'log.heading': 'Outbound activity',
+  'log.intro': 'Every request this app has sent, newest first',
+  'log.empty': 'Nothing has been sent from this computer',
+  'log.when': 'When',
+  'log.host': 'To',
+  'log.purpose': 'For',
+  'log.size': 'Sent',
+  'log.outcome': 'Result',
+  'purpose.fit': 'Fit check',
+
   'action.add': 'Add',
   'action.cancel': 'Cancel',
   'action.close': 'Close',
@@ -145,6 +224,7 @@ const en = {
   'confirm.application': '{name} and its whole history will be removed.',
   'confirm.event': 'The event "{name}" will be removed.',
   'confirm.cv': 'The CV version "{name}" will be removed.',
+  'confirm.llm': 'The language model setting and its saved key will be removed.',
   'confirm.permanent': 'This cannot be undone.',
 
   'settings.appearance': 'Appearance',
@@ -183,3 +263,25 @@ export const formatDate = (iso: string | null) =>
 
 /** Formats a stored UTC timestamp as a date in the user's own time zone. */
 export const formatMoment = (timestamp: string) => dateFormat.format(new Date(timestamp))
+
+const momentFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+
+/** Formats a time given in seconds since 1970 as a local date and time. */
+export const formatSeconds = (seconds: number) => momentFormat.format(new Date(seconds * 1000))
+
+/** Formats a share between 0 and 1 as a whole percentage. */
+export const formatPercent = (share: number) => `${Math.round(share * 100)}%`
+
+const numberFormat = new Intl.NumberFormat()
+
+/** Formats a whole number with the local thousands separator. */
+export const formatNumber = (value: number) => numberFormat.format(value)
+
+const costFormat = new Intl.NumberFormat(undefined, {
+  style: 'currency',
+  currency: 'USD',
+  maximumSignificantDigits: 2,
+})
+
+/** Formats a cost in US dollars to two significant digits, so fractions of a cent still show. */
+export const formatCost = (dollars: number) => costFormat.format(dollars)

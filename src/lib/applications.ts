@@ -1,4 +1,5 @@
 import { execute, query, type Param } from './db'
+import { fitOf, type Fit, type FitResult } from './fit'
 import { getSetting, setSetting } from './settings'
 import { summarise, type EventType, type Summary } from './status'
 
@@ -30,7 +31,12 @@ export type AppEvent = {
   notes: string | null
 }
 
-export type Tracked = Application & { events: AppEvent[]; summary: Summary }
+export type Tracked = Application & {
+  events: AppEvent[]
+  summary: Summary
+  /** From the latest fit check; null until one has been run. */
+  fit: Fit | null
+}
 
 type EditableField = Exclude<keyof Application, 'id'>
 type EditableEventField = Exclude<keyof AppEvent, 'id' | 'application_id'>
@@ -38,19 +44,48 @@ type EditableEventField = Exclude<keyof AppEvent, 'id' | 'application_id'>
 const APPLICATION_COLUMNS =
   'id, company, role, location, work_mode, url, channel, referral, cover_letter, salary_note, notes, cv_id'
 
-/** Every application with its events (newest first) and its derived status. */
+type FitRow = {
+  application_id: number
+  result_json: string
+  description: string | null
+  cv: string | null
+}
+
+/** Every application with its events (newest first), derived status and match score. */
 export async function loadTracked(today: string, quietDays: number): Promise<Tracked[]> {
-  const [applications, events] = await Promise.all([
+  const [applications, events, fits] = await Promise.all([
     query<Application>(`SELECT ${APPLICATION_COLUMNS} FROM applications`),
     query<AppEvent>(
       `SELECT id, application_id, type, occurred_on, label, notes
        FROM events ORDER BY occurred_on DESC, id DESC`,
     ),
+    // Each application's latest fit check, beside the two documents as they are now.
+    query<FitRow>(
+      `SELECT f.application_id, f.result_json, jd.text AS description, cv.text AS cv
+       FROM analyses f
+       JOIN applications a ON a.id = f.application_id
+       LEFT JOIN documents jd ON jd.kind = 'jd' AND jd.application_id = a.id
+       LEFT JOIN documents cv ON cv.id = a.cv_id
+       WHERE f.kind = 'fit_llm'
+         AND f.id = (SELECT max(id) FROM analyses
+                     WHERE application_id = f.application_id AND kind = 'fit_llm')`,
+    ),
   ])
   const byApplication = Map.groupBy(events, (e) => e.application_id)
+  const fitByApplication = new Map(
+    fits.map((row) => [
+      row.application_id,
+      fitOf(JSON.parse(row.result_json) as FitResult, row.description, row.cv),
+    ]),
+  )
   return applications.map((application) => {
     const own = byApplication.get(application.id) ?? []
-    return { ...application, events: own, summary: summarise(own, today, quietDays) }
+    return {
+      ...application,
+      events: own,
+      summary: summarise(own, today, quietDays),
+      fit: fitByApplication.get(application.id) ?? null,
+    }
   })
 }
 

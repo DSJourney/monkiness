@@ -9,11 +9,14 @@
     applicationId,
     title,
     onloaded,
+    onchange,
   }: {
     applicationId: number
     title: string
     /** Told the saved text whenever it is read or changed; null when there is none. */
     onloaded: (text: string | null) => void
+    /** Called after the text has been saved. */
+    onchange: () => void
   } = $props()
 
   type Area = { currentTarget: HTMLTextAreaElement }
@@ -43,6 +46,7 @@
     attempt(async () => {
       await saveJobDescription(applicationId, title, draft.trim())
       await load()
+      onchange()
     })
 
   /** Puts clipboard content into the box, keeping a web page's headings, lists and bold. */

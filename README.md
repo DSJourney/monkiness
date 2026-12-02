@@ -12,7 +12,91 @@ The full design is in [docs/PLAN.md](docs/PLAN.md).
 
 ## Status
 
-Phase 2: applications can be tracked with their event history, a status worked out from those events, search, sorting and CSV export. Each can hold its job description and the CV version sent, with an offline check of which terms from the posting the CV contains. Data can be exported and imported as one file. Further features arrive phase by phase as listed in the plan.
+Phase 2: applications can be tracked with their event history, a status worked out from those events, search, sorting and CSV export. Each can hold its job description and the CV version sent, with an offline check of which terms from the posting the CV contains. With a language model set up, a fit check compares the two requirement by requirement and gives each application a match score. Data can be exported and imported as one file. Further features arrive phase by phase as listed in the plan.
+
+## How it works
+
+Monkiness is two programs in one window. The **interface** (Svelte and TypeScript) draws the screens and does the thinking that needs no special rights; it has no network access. The **app shell** (Rust) is the only part that can touch the disk, the keychain or the network, and it does so on the interface's request, under rules the interface cannot change.
+
+```mermaid
+flowchart TB
+  you(["You"])
+
+  subgraph app["Your computer"]
+    direction TB
+    subgraph ui["Interface (no network)"]
+      screens["Screens<br/>Applications, CV, Settings"]
+      logic["Logic<br/>status rules, keyword match, tidy-up,<br/>fit-check prompt and answer checks"]
+    end
+    subgraph shell["App shell (Rust)"]
+      dbx["Database access<br/>parameterised SQL only"]
+      gate["Outbound gate<br/>the only code that opens a connection"]
+      policy["Policy<br/>which model is approved"]
+      filex["Export, import, save a file<br/>location chosen in a native dialog"]
+    end
+    subgraph disk["App-data folder"]
+      data[("monkiness.db<br/>applications, events, postings,<br/>CV versions, analyses")]
+      rules["policy.json<br/>outbound.log"]
+    end
+    keys[["System keychain<br/>API key"]]
+  end
+
+  model{{"The language model you approved<br/>a hosted provider, or one on this computer"}}
+
+  you --> screens
+  screens <--> logic
+  logic -- "query, execute" --> dbx
+  logic -- "ask the model" --> gate
+  screens -- "export, import" --> filex
+  dbx <--> data
+  filex <--> data
+  gate -- "checks" --> policy
+  policy <--> rules
+  gate -- "reads the key" --> keys
+  gate -- "HTTPS, approved host only" --> model
+  gate -- "records every request" --> rules
+```
+
+The only arrow that leaves your computer is the one from the outbound gate to the language model, and it exists only after you approve a model in a native dialog. With no model set up, the app makes no connections at all.
+
+### What happens in a fit check
+
+```mermaid
+sequenceDiagram
+  actor You
+  participant UI as Interface
+  participant Shell as App shell
+  participant Model as Language model
+
+  You->>UI: Run fit check
+  UI->>You: Shows the exact text that would be sent
+  You->>UI: Send
+  UI->>Shell: The conversation (posting and CV text)
+  Note over Shell: Is a model approved? Is its key in the keychain?
+  Shell->>Model: HTTPS request, with address, model name and key added here
+  Model-->>Shell: Answer as JSON
+  Note over Shell: Appends the request to the outbound log
+  Shell-->>UI: Answer
+  Note over UI: Checks the answer's shape<br/>Verifies every quote against the CV<br/>Works out the coverage figure itself
+  UI->>Shell: Saves the result in the database
+  UI-->>You: Requirements, evidence, suggested changes
+```
+
+### Safeguards
+
+| Risk | What stops it |
+|---|---|
+| The app sends your data somewhere without your knowing | The interface has no network access at all, by content security policy. Every request goes through one Rust module, only to a host you approved in a native dialog, and is written to a log you can read in Settings. |
+| A script hidden in a pasted or fetched page runs inside the app | Pasted and fetched content is only ever shown as text. It is never rendered as HTML, and a lint rule forbids doing so. Scripts and `eval` are blocked by the same policy. |
+| Pasted text changes a database query | Every query passes values as parameters; text is never spliced into SQL. |
+| Text in a posting gives orders to the language model | The model is told to treat documents as data and has no tools, so it cannot act. Its answer is checked in code: the shape, every quote against your CV, and the score is computed by the app, not taken from the model. |
+| The model invents experience you do not have | A requirement counts as met only if its quote really is in your CV. Suggestions that would need a new claim come back as questions to you. |
+| The API key leaks | It is kept in the system keychain, never in the database, an export or this repository. Once saved, it is never given back to the interface, and it is only sent to the host it was entered for. |
+| A request is quietly redirected to another server | The interface cannot choose the address or the model; the app shell uses only what you approved, and does not follow redirects. |
+| Building or testing the app damages your data | Development builds use their own database, policy file and keychain entry. |
+| Your data is lost or stuck on one machine | Export writes everything to one file; import validates it and backs up what it replaces. |
+
+What these do not cover: anyone who can log in to your computer as you can open the database file, so disk encryption (FileVault, BitLocker) matters; and whatever you send to a hosted model is handled under that provider's terms, not this app's.
 
 ## Development
 
@@ -39,7 +123,7 @@ cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings &
 |---|---|
 | `src/lib/` | Domain logic with its tests: status rules, data access, table filtering, CSV, interface text |
 | `src/views/` | The screens (Svelte) |
-| `src-tauri/src/` | The thin Rust core: database, export and import, and later the network gate |
+| `src-tauri/src/` | The Rust core: database, export and import, and the outbound gate (`policy.rs`, `egress.rs`), the only code that opens a network connection |
 | `src-tauri/migrations/` | Numbered SQL files; the database records how many have been applied |
 | `fixtures/` | Invented files used for testing, such as a made-up CV |
 | `docs/PLAN.md` | Decisions, data model, phases |

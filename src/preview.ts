@@ -6,6 +6,7 @@
 // It is not part of the built app, which only includes index.html.
 
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks'
+import { fingerprint } from './lib/fit'
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10)
 
@@ -86,7 +87,51 @@ SQL: Advanced (PostgreSQL)
 R: Advanced
 dbt: Intermediate`
 
+const requirement = (id: string, status: string) => ({
+  id,
+  text: 'A requirement from the posting',
+  kind: 'must_have',
+  status,
+  evidence: '',
+  note: '',
+})
+
+const earlier = (statuses: string[], inputs: string) =>
+  JSON.stringify({
+    summary: 'An earlier check, here to show the Fit column.',
+    requirements: statuses.map((status, index) => requirement(`r${index + 1}`, status)),
+    suggestions: [],
+    warnings: [],
+    inputs,
+  })
+
+// The latest fit check per application, beside the documents as they are now. The second
+// was run on documents that have changed since, so its score shows as out of date.
+const analyses = [
+  {
+    application_id: 2,
+    model: 'mistral-medium-latest',
+    created_at: new Date().toISOString(),
+    result_json: earlier(['met', 'met', 'partial', 'missing'], fingerprint('posting', 'cv')),
+    description: 'posting',
+    cv: 'cv',
+  },
+  {
+    application_id: 3,
+    model: 'mistral-medium-latest',
+    created_at: new Date().toISOString(),
+    result_json: earlier(['met', 'missing', 'missing'], fingerprint('posting', 'cv')),
+    description: 'posting, edited since',
+    cv: 'cv',
+  },
+]
+
 function rows(sql: string, params: unknown[]) {
+  if (sql.includes('FROM analyses f')) return analyses
+  if (sql.includes('FROM analyses'))
+    return analyses.filter((analysis) => analysis.application_id === params[0])
+  if (sql.includes('FROM settings') && params[0] === 'llm_prices')
+    return [{ value: JSON.stringify({ model: 'mistral-medium-latest', input: 0.5, output: 1.5 }) }]
   if (sql.includes("d.kind = 'cv'"))
     return [
       { id: 1, title: 'cv-december.pdf', captured_at: new Date().toISOString(), has_file: 1, used_by: 1 },
@@ -100,13 +145,60 @@ function rows(sql: string, params: unknown[]) {
   return []
 }
 
+const fit = {
+  summary:
+    'A solid match on the analytical core, with one clear gap: the posting asks for Python and the CV only shows R.',
+  requirements: [
+    { id: 'r1', text: '5+ years in analytics or data science', kind: 'must_have', status: 'met', evidence: 'Senior Data Analyst', note: 'Seniority implies the years, though no dates are quoted.' },
+    { id: 'r2', text: 'Strong SQL', kind: 'must_have', status: 'met', evidence: 'SQL: Advanced (PostgreSQL)', note: '' },
+    { id: 'r3', text: 'Python or R', kind: 'must_have', status: 'partial', evidence: 'R: Advanced', note: 'R is covered; Python is not mentioned.' },
+    { id: 'r4', text: 'Comfortable presenting to senior stakeholders', kind: 'must_have', status: 'met', evidence: 'presented them to senior stakeholders', note: '' },
+    { id: 'r5', text: 'Mentor two junior analysts', kind: 'responsibility', status: 'met', evidence: 'Led a team of forty analysts', note: '' },
+    { id: 'r6', text: 'Run experiments with product managers', kind: 'responsibility', status: 'met', evidence: 'Ran experiments with product managers', note: '' },
+  ],
+  suggestions: [
+    { kind: 'ask', where: 'Computing skills', current: '', proposed: 'Have you used Python at work, even occasionally? If so, add it with one concrete example.', why: 'The posting names Python first.' },
+    { kind: 'quantify', where: 'Experience', current: 'Mentored junior analysts', proposed: 'Mentored two junior analysts through their first year', why: 'The posting asks for exactly this.' },
+  ],
+  warnings: [],
+}
+
 mockWindows('main')
 mockIPC((command, payload) => {
   const { sql, params } = (payload ?? {}) as { sql?: string; params?: unknown[] }
   if (command === 'app_info')
     return { data_path: '(browser preview)', schema_version: 1, development: true }
   if (command === 'db_query') return rows(sql ?? '', params ?? [])
-  if (command === 'db_execute') return { rows_affected: 0, last_insert_id: 0 }
+  if (command === 'llm_status')
+    return { base_url: 'https://api.mistral.ai/v1', model: 'mistral-medium-latest', host: 'api.mistral.ai', local: false, key_saved: true }
+  if (command === 'llm_request')
+    return new Promise((resolve) =>
+      setTimeout(
+        () =>
+          resolve({
+            choices: [{ message: { content: JSON.stringify(fit) } }],
+            usage: { prompt_tokens: 2140, completion_tokens: 870 },
+          }),
+        1500,
+      ),
+    )
+  if (command === 'outbound_log')
+    return [{ at: Math.floor(Date.now() / 1000) - 600, service: 'llm', purpose: 'fit', host: 'api.mistral.ai', bytes_sent: 6200, outcome: 'ok' }]
+  if (command === 'db_execute') {
+    if (sql?.includes('INTO analyses')) {
+      const application_id = Number(params?.[0])
+      const index = analyses.findIndex((analysis) => analysis.application_id === application_id)
+      analyses.splice(index < 0 ? analyses.length : index, 1, {
+        application_id,
+        model: String(params?.[3]),
+        created_at: new Date().toISOString(),
+        result_json: String(params?.[4]),
+        description,
+        cv,
+      })
+    }
+    return { rows_affected: 0, last_insert_id: 0 }
+  }
   return null
 })
 

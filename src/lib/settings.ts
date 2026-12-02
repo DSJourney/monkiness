@@ -2,6 +2,7 @@
 
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { execute, query } from './db'
+import type { Prices } from './llm'
 
 export async function getSetting(key: string): Promise<string | null> {
   const rows = await query<{ value: string }>('SELECT value FROM settings WHERE key = ?1', [key])
@@ -35,3 +36,11 @@ export async function getIgnoredTerms(): Promise<Set<string>> {
 
 export const setIgnoredTerms = (terms: ReadonlySet<string>) =>
   setSetting('ignored_terms', JSON.stringify([...terms].sort()))
+
+/** The prices entered for this model; null until both are filled in, or for any other model. */
+export async function getPrices(model: string): Promise<Prices | null> {
+  const prices = JSON.parse((await getSetting('llm_prices')) ?? 'null') as Prices | null
+  return prices?.model === model && prices.input > 0 && prices.output > 0 ? prices : null
+}
+
+export const setPrices = (prices: Prices) => setSetting('llm_prices', JSON.stringify(prices))

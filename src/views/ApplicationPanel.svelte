@@ -15,6 +15,7 @@
   import { formatDate, t } from '../lib/text'
   import { toneOf } from '../lib/tracker'
   import CvMatch from './CvMatch.svelte'
+  import FitCheck from './FitCheck.svelte'
   import JobDescription from './JobDescription.svelte'
 
   let {
@@ -228,6 +229,7 @@
     applicationId={application.id}
     title={`${application.role} · ${application.company}`}
     onloaded={(text) => (description = text)}
+    {onchange}
   />
 
   <CvMatch
@@ -237,6 +239,18 @@
     names={`${application.company} ${application.location ?? ''}`}
     {onchange}
   />
+
+  {#key application.cv_id}
+    <FitCheck
+      applicationId={application.id}
+      title={application.role}
+      company={application.company}
+      cvId={application.cv_id}
+      {description}
+      stale={application.fit?.stale ?? false}
+      {onchange}
+    />
+  {/key}
 
   <footer>
     <button class="quiet danger" onclick={remove}>{t('action.deleteApplication')}</button>

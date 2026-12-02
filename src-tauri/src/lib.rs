@@ -1,4 +1,6 @@
 mod db;
+mod egress;
+mod policy;
 
 use serde::Serialize;
 use serde_json::Value as Json;
@@ -55,6 +57,127 @@ async fn export_data(app: AppHandle, db: State<'_, Db>) -> Result<Option<String>
     let dest = dest.into_path().map_err(|e| e.to_string())?;
     db::export(&db.conn.lock().unwrap(), &dest)?;
     Ok(Some(dest.display().to_string()))
+}
+
+/// The approved language model, as Settings shows it. The key itself never comes back.
+#[derive(Serialize)]
+struct LlmStatus {
+    base_url: String,
+    model: String,
+    host: String,
+    /// Runs on this computer, so nothing sent to it leaves.
+    local: bool,
+    key_saved: bool,
+}
+
+#[tauri::command]
+fn llm_status(store: State<policy::Store>) -> Option<LlmStatus> {
+    let llm = store.get().llm?;
+    let url = policy::chat_endpoint(&llm.base_url).ok()?;
+    Some(LlmStatus {
+        host: policy::host_of(&url),
+        local: policy::is_local(&url),
+        base_url: llm.base_url,
+        model: llm.model,
+        key_saved: llm.key_saved,
+    })
+}
+
+/// Sets which language model the app may use. Nothing changes unless the user confirms in a
+/// native dialog that names the host, which the interface cannot answer for them.
+#[tauri::command]
+async fn llm_configure(
+    app: AppHandle,
+    store: State<'_, policy::Store>,
+    egress: State<'_, egress::Egress>,
+    base_url: String,
+    model: String,
+    key: Option<String>,
+) -> Result<bool, String> {
+    let url = policy::chat_endpoint(&base_url)?;
+    let model = model.trim().to_string();
+    if model.is_empty() {
+        return Err("Enter the name of the model to use.".into());
+    }
+    let host = policy::host_of(&url);
+    let message = if policy::is_local(&url) {
+        format!(
+            "Monkiness will use the language model running on this computer at {host}.\n\nNothing you analyse with it leaves this computer."
+        )
+    } else {
+        format!(
+            "Monkiness will send what you choose to analyse (job descriptions, the text of your CV, company pages) to:\n\n{host}\n\nThat data leaves your computer. The provider handles it under its own terms and may keep it or use it, including to train its models."
+        )
+    };
+    let allowed = app
+        .dialog()
+        .message(message)
+        .title("Allow this language model?")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Allow".into(),
+            "Cancel".into(),
+        ))
+        .blocking_show();
+    if !allowed {
+        return Ok(false);
+    }
+
+    let previous = store.get().llm;
+    let same_host = previous
+        .as_ref()
+        .and_then(|llm| policy::chat_endpoint(&llm.base_url).ok())
+        .is_some_and(|old| policy::host_of(&old) == host);
+    let key = key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
+    let key_saved = match key {
+        Some(key) => {
+            egress.save_key(&key)?;
+            true
+        }
+        // A key is only ever sent to the host it was entered for.
+        None if same_host => previous.is_some_and(|llm| llm.key_saved),
+        None => {
+            egress.forget_key()?;
+            false
+        }
+    };
+    store.update(|policy| {
+        policy.llm = Some(policy::Llm {
+            base_url: base_url.trim().to_string(),
+            model,
+            key_saved,
+        })
+    })?;
+    Ok(true)
+}
+
+/// Removes the approved model and its key. Taking permission away needs no confirmation.
+#[tauri::command]
+fn llm_forget(store: State<policy::Store>, egress: State<egress::Egress>) -> Result<(), String> {
+    egress.forget_key()?;
+    store.update(|policy| policy.llm = None)
+}
+
+#[tauri::command]
+async fn llm_request(
+    store: State<'_, policy::Store>,
+    egress: State<'_, egress::Egress>,
+    id: String,
+    purpose: String,
+    body: Json,
+) -> Result<Json, String> {
+    egress.chat(&store, id, purpose, body).await
+}
+
+#[tauri::command]
+fn llm_cancel(egress: State<egress::Egress>, id: String) {
+    egress.cancel(&id);
+}
+
+/// The most recent outbound requests, newest first.
+#[tauri::command]
+fn outbound_log(store: State<policy::Store>) -> Vec<policy::LogEntry> {
+    store.recent(200)
 }
 
 /// Asks where to save, then writes `contents` there as a text file. Returns the path, or None if cancelled.
@@ -141,6 +264,8 @@ pub fn run() {
             {
                 window.set_title("Monkiness (development)")?;
             }
+            app.manage(policy::Store::open(&dir, cfg!(debug_assertions)));
+            app.manage(egress::Egress::new(cfg!(debug_assertions))?);
             app.manage(Db {
                 conn: Mutex::new(conn),
                 path,
@@ -154,7 +279,13 @@ pub fn run() {
             export_data,
             import_data,
             save_text_file,
-            save_document_file
+            save_document_file,
+            llm_status,
+            llm_configure,
+            llm_forget,
+            llm_request,
+            llm_cancel,
+            outbound_log
         ])
         .run(tauri::generate_context!())
         .expect("error while running Monkiness");

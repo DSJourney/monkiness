@@ -10,6 +10,8 @@
     type Theme,
   } from '../lib/settings'
   import { t } from '../lib/text'
+  import LlmSettings from './LlmSettings.svelte'
+  import OutboundLog from './OutboundLog.svelte'
 
   let dataPath = $state('')
   let quietDays = $state<number>()
@@ -61,8 +63,9 @@
   run(load)
 </script>
 
-<div class="page">
-  <h1>{t('nav.settings')}</h1>
+<div class="scroller">
+  <div class="page">
+    <h1>{t('nav.settings')}</h1>
 
   <section>
     <label class="field">
@@ -81,6 +84,10 @@
       <input type="number" min="1" max="365" value={quietDays} onchange={saveQuietDays} />
     </label>
   </section>
+
+  <LlmSettings />
+
+  <OutboundLog />
 
   {#if ignoredTerms}
     <section>
@@ -103,9 +110,15 @@
     </div>
     <p class="secondary selectable" role="status">{message}</p>
   </section>
+  </div>
 </div>
 
 <style>
+  .scroller {
+    height: 100%;
+    overflow: auto;
+  }
+
   .page {
     display: flex;
     flex-direction: column;

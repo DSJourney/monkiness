@@ -2,7 +2,7 @@
 
 Monkiness ("monkey business") is a single-user desktop app for tracking a job search: applications, their history, saved job descriptions, CV fit, and a feed of new openings.
 
-**Status:** phases 0, 1 and 2 are built: tracking, job descriptions, CV versions and the offline CV match. Phase 3 (the outbound gate and the model-based features) is next. The app opens, creates its database, exports and imports it, and tracks applications with their event history, derived status, search, sorting and CSV export. The phase 0 spike results are in section 11; phase 1 notes follow the phase table in section 9. v0.2 of this plan was reviewed by a second model; section 14 records what changed and why. Decisions are numbered `D…`, assumptions `A…`, remaining reviewer questions `R…`, owner questions `O…`.
+**Status:** phases 0, 1 and 2 are built: tracking, job descriptions, CV versions and the offline CV match. Phase 3 is under way: the outbound gate, the model-based fit check and the match score are built; skills to develop, fetching a posting from a URL, the company summary and the model-based CV clean-up remain. The app opens, creates its database, exports and imports it, and tracks applications with their event history, derived status, search, sorting and CSV export. The phase 0 spike results are in section 11; phase 1 notes follow the phase table in section 9. v0.2 of this plan was reviewed by a second model; section 14 records what changed and why. Decisions are numbered `D…`, assumptions `A…`, remaining reviewer questions `R…`, owner questions `O…`.
 
 ---
 
@@ -24,7 +24,8 @@ Non-goals: multi-user, sync, cloud backup, mobile, auto-applying, auto-messaging
 |---|---|---|
 | F1 | Application tracker with event history | Yes |
 | F2 | Saved job descriptions, CV versions, fit check (offline + LLM) | Yes |
-| F3 | LLM help: company summary, learning suggestions | Yes |
+| F3 | LLM help: company summary, skills to develop across applications | Yes |
+| — | Match score per application, from the fit check | Yes |
 | F4 | Timeline of activity (all event types) | Yes |
 | F5 | Funnel (Sankey) | Yes |
 | F6 | Opportunities feed from saved searches | Yes, behind a feasibility spike |
@@ -178,8 +179,34 @@ Done when: all three capture routes save a description; the offline match runs w
 ### F3 LLM help
 
 - **Company summary.** The user confirms the company's website; the app fetches the home page and an "about" page from the same host (up to three pages); one request summarises them into fixed fields: what the company does, products, size and stage if stated, recent items on the pages, questions worth asking in an interview. Anything from the model's own memory is returned in a separate field labelled as possibly outdated. No provider search tool.
-- **Learning suggestions.** One request from the description and the gaps in the latest fit check: a short prioritised list of topics and why each matters for this role.
 - **People.** Buttons that open a LinkedIn people search and a web search in the browser; a form to save a contact.
+
+### Match score
+
+A single figure beside each application, taken from its latest fit check.
+
+- **Definition.** Coverage of the posting's must-haves: each one met counts 1, partly met 0.5, missing or unclear 0, divided by the number of must-haves, shown as a percentage. If a posting has no must-haves, all its requirements are used. The app computes it from the statuses; the model is never asked for a score.
+- **Where.** A sortable "Fit" column in the applications table and the same figure at the top of the fit check. Nice-to-have coverage is shown beside it in the detail view and does not change the score.
+- **Empty until earned.** The column is blank until a fit check has been run. The offline keyword match is not folded in: it measures shared words, not requirements, and mixing the two would make the number mean nothing.
+- **Out of date.** If the job description or the CV sent has changed since the check, the figure is shown greyed with a prompt to run it again.
+- **Limits, stated in the interface.** The score is as good as the model that read the documents, and scores from different models are not comparable.
+
+Done when: the column sorts, is blank without a check, and greys out after the description or CV changes.
+
+### Skills to develop
+
+Across everything applied for, what keeps coming up that the CV does not show. The example that prompted it: ten applications, eight asking for cloud skills the CV lacks, so cloud skills should top the list.
+
+- **Input.** From the latest fit check of every application: the requirements marked missing, partly met or unclear. Only the requirement texts are used. They come from the postings, so the CV is not sent again.
+- **Grouping.** One model request sorts those requirements into named skills, so that "AWS", "experience with GCP or Azure" and "cloud infrastructure" land together. The answer lists, for each skill, which requirements belong to it, by reference.
+- **Counting, done by the app.** Every reference is checked to exist. Then, for each skill, the app counts the distinct applications that ask for it, with a must-have counting 1 and a nice-to-have 0.5. The ranking is that count, not the model's opinion.
+- **Shown as.** A ranked list: the skill, "8 of 10 applications", the applications by name, and the postings' own wording. The top few can each get a short "where to start" note from a second, optional request.
+- **Storage.** The result is kept so it can be reread, and marked out of date when a fit check is added or redone. It belongs to no single application, which the `analyses` table does not allow today, so this needs a small schema change.
+- **Limits.** It only knows about applications that have had a fit check, and it inherits their mistakes.
+
+This replaces the per-application "learning suggestions" of earlier versions of this plan: a gap that shows up once is rarely worth a course; one that shows up in most postings is.
+
+Done when: on fixtures with a known repeated gap, that gap ranks first with the right count, and a reference the model invents is dropped.
 
 ### F4 Timeline
 
@@ -345,7 +372,7 @@ Each phase is reviewed by the owner before the next starts. The owner chose to w
 | 0 | Scaffold, lint, tests, CI; database and migrations; plain export/import; repo hygiene (below). **Spikes:** LinkedIn logged-out endpoints from the owner's machine (A1–A3); webview network lock-down (A6) | Empty app opens; export/import round-trips; spike results written into this plan |
 | 1 | F1 tracker; design tokens; text dictionary; CSV export | F1 check |
 | 2 | Paste capture; CV versions with PDF import; offline match | F2 offline parts, no network code in the app yet |
-| 3 | `egress`, policy store, native consent, log, keychain; URL capture; LLM adapter; fit check; company summary; learning suggestions | F2 and F3 checks; with all services off a packet capture shows no traffic |
+| 3 | `egress`, policy store, native consent, log, keychain; LLM adapter; fit check; match score; skills to develop; URL capture; company summary; CV clean-up | F2 and F3 checks; with all services off a packet capture shows no traffic |
 | 4 | F4 timeline, F5 funnel | F4 and F5 checks against fixtures |
 | 5 | F6: saved searches, LinkedIn source, ATS source, dedupe, feed | F6 check |
 | 6 | Design audit, logo (a monkey in a jester's hat), signed package, passphrase export, Spanish text, short user guide | Fresh install on a second machine and import of an export |
@@ -374,6 +401,21 @@ Each phase is reviewed by the owner before the next starts. The owner chose to w
 - The offline match keeps a term from the posting when it reads as a name (SQL, Python, Power BI, B2B, Node.js) or when the posting repeats it, drops English and Spanish grammar and posting filler, and looks each term up in the CV ignoring case, accents and plural. Terms can be ignored for good; Settings clears the list. Nothing is stored: the match is recomputed when the panel opens.
 - Known limit of the match: a tool written in lower case and mentioned once ("dbt") is not picked up, and synonyms are not recognised. Both are left to the model-based check.
 - A10 (reading order of two-column PDFs) is only confirmed on a hand-made test file, which stores its columns in reading order. Real CVs made by word processors and design tools still need checking by the owner.
+
+**Phase 3 notes (in progress).**
+
+- Built: the outbound gate. `policy.rs` keeps the approved model in a file beside the database that only the app shell writes, after a native dialog naming the host; development and release builds keep separate files. `egress.rs` is the only code that opens a connection. It takes the conversation from the interface and supplies the address, the model name and the key itself, so the interface cannot redirect a request or swap the model. Redirects are not followed. Every request is appended to an outbound log shown in Settings.
+- A hosted model must use https; plain http is allowed only for a model on this computer. A key is only ever sent to the host it was entered for: changing host without entering a key forgets the old one. Whether a key exists is recorded in the policy file, so opening Settings does not touch the keychain.
+- The gate is tested end to end against a stand-in server on the loopback address: requests reach only the approved model, errors and cancellations are logged, and nothing is sent before approval or without a key.
+- Built: the fit check, as drafted in section 8, with two changes. Empty strings stand in for nulls, because providers differ on nullable types in strict schemas. And the request falls back to plain JSON mode if a server rejects a JSON schema; the answer is validated in code either way and sent back once for correction.
+- Before a request to a hosted model, the interface shows exactly what will be sent, documents first, and sends only on a yes. A model on this computer is asked directly.
+- Evidence the model quotes is checked against the CV after normalising ligatures, quotes, dashes, soft hyphens, words split across lines and this app's formatting marks. A requirement whose quote is not there is downgraded to unclear and says so.
+- Provider facts checked on 2026-12-01 (A8, A9). Mistral: `POST https://api.mistral.ai/v1/chat/completions`, bearer key, `response_format` of type `json_schema`. Its free mode may use inputs and outputs for training; pay-as-you-go has an opt-out under Admin, Privacy. Data is hosted in the EEA by default. Ollama documents `response_format` and JSON mode on its OpenAI-compatible endpoint but not schema enforcement, which the fallback covers. No call has yet been made with a real key.
+- The Rust core is now about 700 lines without tests, above the 500 first aimed for. The growth is the gate, which is the part that most needs to be in Rust.
+- Still to build in this phase: skills to develop across applications, fetching a posting from a URL with per-host approval, the company summary, and the model-based CV clean-up that is accepted only if no word changes.
+- First contact with a real provider (2026-12-01): a request from the app reached Mistral and came back as 402, no billing set up. That confirms the native approval, the keychain and the request path work; a successful answer is still to be seen. Common refusals (bad key, no billing, rate limit, unknown model) are now explained in plain words.
+- Match score, built. The "Fit" column and the figure at the top of the fit check both come from one function over the saved statuses. To know when a score is out of date, each check is saved with a short fingerprint of the job description and CV it read, and the table compares that with a fingerprint of the two documents as they are now. This was chosen over comparing timestamps because it needs no schema change, is exact about what was actually sent (an edit made while waiting for the answer is caught), and a change that is undone stops counting. The cost is that loading the table reads the description and CV text of every application that has a fit check.
+- First successful answer from Mistral (2026-12-01), after pay-as-you-go was switched on: buying credits alone still gave 402. Each fit check now keeps the token counts the provider reports, summed over every request it took, and shows them beside the model and date. The app has no way to look prices up, so a cost estimate is shown only if the user enters the two prices per million tokens in Settings. They are stored with the model name and apply only to checks answered by that model.
 
 **Repo hygiene (phase 0).** CI runs every check on each push to `main`. `.gitignore` excludes databases, exports, PDFs outside the fixtures folder, and environment files. Fixtures are synthetic: invented companies, a made-up CV. The coding agent is restricted by instruction to this one repository.
 
