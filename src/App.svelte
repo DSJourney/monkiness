@@ -4,10 +4,12 @@
   import { t } from './lib/text'
   import ConfirmDialog from './views/ConfirmDialog.svelte'
   import Cvs from './views/Cvs.svelte'
+  import SendDialog from './views/SendDialog.svelte'
   import Settings from './views/Settings.svelte'
+  import Skills from './views/Skills.svelte'
   import Tracker from './views/Tracker.svelte'
 
-  const views = { tracker: Tracker, cvs: Cvs, settings: Settings }
+  const views = { tracker: Tracker, cvs: Cvs, skills: Skills, settings: Settings }
   let current = $state<keyof typeof views>('tracker')
   const View = $derived(views[current])
 
@@ -21,7 +23,7 @@
       <img src={logo} alt="" width="24" height="24" />
       {t('app.name')}
     </div>
-    {#each ['tracker', 'cvs', 'settings'] as const as view (view)}
+    {#each ['tracker', 'cvs', 'skills', 'settings'] as const as view (view)}
       <button
         class="quiet"
         aria-current={current === view ? 'page' : undefined}
@@ -44,6 +46,7 @@
 </div>
 
 <ConfirmDialog />
+<SendDialog />
 
 <style>
   .shell {

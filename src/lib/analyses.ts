@@ -6,24 +6,44 @@ export type Analysis<Result> = {
   result: Result
 }
 
-type Kind = 'fit_llm' | 'company' | 'learning'
+type Kind = 'fit_llm' | 'company' | 'skills'
 
-/** The newest stored analysis of one kind for an application, so it can be reread for free. */
+/**
+ * The newest stored analysis of one kind, so it can be reread for free: for one application,
+ * or with `null` the one that covers them all.
+ */
 export async function latestAnalysis<Result>(
-  applicationId: number,
+  applicationId: number | null,
   kind: Kind,
 ): Promise<Analysis<Result> | null> {
   const rows = await query<{ model: string | null; created_at: string; result_json: string }>(
     `SELECT model, created_at, result_json FROM analyses
-     WHERE application_id = ?1 AND kind = ?2 ORDER BY id DESC LIMIT 1`,
+     WHERE application_id IS ?1 AND kind = ?2 ORDER BY id DESC LIMIT 1`,
     [applicationId, kind],
   )
   const row = rows[0]
   return row ? { model: row.model, created_at: row.created_at, result: JSON.parse(row.result_json) } : null
 }
 
+/** The newest analysis of one kind for every application that has one. */
+export async function latestOfEach<Result>(
+  kind: Kind,
+): Promise<{ applicationId: number; result: Result }[]> {
+  const rows = await query<{ application_id: number; result_json: string }>(
+    `SELECT application_id, result_json FROM analyses a
+     WHERE kind = ?1 AND application_id IS NOT NULL
+       AND id = (SELECT max(id) FROM analyses
+                 WHERE application_id = a.application_id AND kind = ?1)`,
+    [kind],
+  )
+  return rows.map((row) => ({
+    applicationId: row.application_id,
+    result: JSON.parse(row.result_json),
+  }))
+}
+
 export const saveAnalysis = (
-  applicationId: number,
+  applicationId: number | null,
   kind: Kind,
   cvId: number | null,
   model: string,

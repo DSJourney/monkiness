@@ -7,6 +7,7 @@ const en = {
 
   'nav.tracker': 'Applications',
   'nav.cvs': 'CV',
+  'nav.skills': 'Skills',
   'nav.settings': 'Settings',
 
   'tracker.count': '{shown} of {total}',
@@ -141,23 +142,23 @@ const en = {
   'fit.needsBoth': 'A fit check needs the job description and a CV sent',
   'fit.run': 'Run fit check',
   'fit.rerun': 'Run again',
-  'fit.confirmTitle': 'Send this to {host}?',
-  'fit.confirmBody':
+  'send.title': 'Send this to {host}?',
+  'send.body':
     'Everything below leaves your computer and is handled under the provider\u2019s own terms.',
-  'fit.send': 'Send',
-  'fit.yourDocuments': 'Your documents',
-  'fit.instructions': 'The instructions sent with them',
-  'fit.waiting': 'Waiting for {model}, {seconds}s',
+  'send.send': 'Send',
+  'send.content': 'What is sent',
+  'send.instructions': 'The instructions sent with it',
+  'analysis.waiting': 'Waiting for {model}, {seconds}s',
   'fit.score': 'Fit: {percent}',
   'fit.stale':
     'The job description or the CV sent has changed since this check. Run it again to update the score',
   'fit.mustHaves': 'Must-haves covered: {score} of {total}',
   'fit.niceToHaves': 'Nice-to-haves covered: {score} of {total}',
-  'fit.meta': '{model}, {date}',
-  'fit.usage': '{input} tokens read, {output} written',
-  'fit.cost': 'about {cost}',
-  'fit.usageHint':
-    'Tokens are the units the provider bills by: what it read (your documents and the instructions) and what it wrote. The cost is an estimate from the prices in Settings',
+  'analysis.meta': '{model}, {date}',
+  'analysis.usage': '{input} tokens read, {output} written',
+  'analysis.cost': 'about {cost}',
+  'analysis.usageHint':
+    'Tokens are the units the provider bills by: what it read (what you sent and the instructions) and what it wrote. The cost is an estimate from the prices in Settings',
   'fit.showAll': 'Show all',
   'fit.requirements': 'Requirements',
   'fit.suggestions': 'Suggested changes to your CV',
@@ -180,6 +181,23 @@ const en = {
   'fit.unverifiedCurrent': 'The text this refers to could not be found in your CV',
   'fit.caveat':
     'Written by a language model. Check it against the posting and your CV. Scores from different models cannot be compared',
+
+  'skills.title': 'Skills to develop',
+  'skills.intro':
+    'What the postings you applied to keep asking for that your CV does not clearly show. It is built from your fit checks: a language model sorts the unmet requirements into skills, and the app counts how many applications ask for each',
+  'skills.needsModel': 'Set up a language model in Settings to work this out',
+  'skills.needsChecks':
+    'Run a fit check on at least one application first. The ranking is built from the gaps those checks find',
+  'skills.noGaps': 'Your fit checks found no unmet requirements to rank',
+  'skills.source': '{gaps} unmet requirements from {checked} applications with a fit check',
+  'skills.run': 'Work out skills',
+  'skills.rerun': 'Update',
+  'skills.stale': 'Your fit checks have changed since this ranking was made. Update it to include them',
+  'skills.count': '{n} of {total} applications',
+  'skills.wording': 'In the words of the postings',
+  'skills.leftOut': 'Not counted as skills: {n}',
+  'skills.caveat':
+    'Sorted into skills by a language model, counted by the app. It only knows the applications that have had a fit check, and it inherits their mistakes',
 
   'llm.heading': 'Language model',
   'llm.intro':
@@ -213,6 +231,7 @@ const en = {
   'log.size': 'Sent',
   'log.outcome': 'Result',
   'purpose.fit': 'Fit check',
+  'purpose.skills': 'Skills to develop',
 
   'action.add': 'Add',
   'action.cancel': 'Cancel',

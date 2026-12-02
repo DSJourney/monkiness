@@ -2,7 +2,7 @@
 
 Monkiness ("monkey business") is a single-user desktop app for tracking a job search: applications, their history, saved job descriptions, CV fit, and a feed of new openings.
 
-**Status:** phases 0, 1 and 2 are built: tracking, job descriptions, CV versions and the offline CV match. Phase 3 is under way: the outbound gate, the model-based fit check and the match score are built; skills to develop, fetching a posting from a URL, the company summary and the model-based CV clean-up remain. The app opens, creates its database, exports and imports it, and tracks applications with their event history, derived status, search, sorting and CSV export. The phase 0 spike results are in section 11; phase 1 notes follow the phase table in section 9. v0.2 of this plan was reviewed by a second model; section 14 records what changed and why. Decisions are numbered `D…`, assumptions `A…`, remaining reviewer questions `R…`, owner questions `O…`.
+**Status:** phases 0, 1 and 2 are built: tracking, job descriptions, CV versions and the offline CV match. Phase 3 is under way: the outbound gate, the model-based fit check, the match score and the skills ranking are built; fetching a posting from a URL, the company summary and the model-based CV clean-up remain. The app opens, creates its database, exports and imports it, and tracks applications with their event history, derived status, search, sorting and CSV export. The phase 0 spike results are in section 11; phase 1 notes follow the phase table in section 9. v0.2 of this plan was reviewed by a second model; section 14 records what changed and why. Decisions are numbered `D…`, assumptions `A…`, remaining reviewer questions `R…`, owner questions `O…`.
 
 ---
 
@@ -128,7 +128,8 @@ opportunities (id, source, external_id, search_id, company, title, location, url
                duplicate_of REFERENCES opportunities,
                first_seen_at, last_seen_at, UNIQUE (source, external_id))
 analyses      (id, application_id REFERENCES applications ON DELETE CASCADE,
-               kind,                              -- fit_local | fit_llm | company | learning
+                                                  -- NULL for one that covers all applications
+               kind,                              -- fit_local | fit_llm | company | skills
                cv_id, model, result_json, created_at)
 settings      (key PRIMARY KEY, value)            -- UI preferences only
 ```
@@ -200,9 +201,9 @@ Across everything applied for, what keeps coming up that the CV does not show. T
 
 - **Input.** From the latest fit check of every application: the requirements marked missing, partly met or unclear. Only the requirement texts are used. They come from the postings, so the CV is not sent again.
 - **Grouping.** One model request sorts those requirements into named skills, so that "AWS", "experience with GCP or Azure" and "cloud infrastructure" land together. The answer lists, for each skill, which requirements belong to it, by reference.
-- **Counting, done by the app.** Every reference is checked to exist. Then, for each skill, the app counts the distinct applications that ask for it, with a must-have counting 1 and a nice-to-have 0.5. The ranking is that count, not the model's opinion.
+- **Counting, done by the app.** Every reference is checked to exist. Then, for each skill, the app counts the distinct applications that ask for it, with a must-have counting 1 and a nice-to-have or a responsibility 0.5. An application counts once per skill, at its highest weight. The ranking is that count, not the model's opinion.
 - **Shown as.** A ranked list: the skill, "8 of 10 applications", the applications by name, and the postings' own wording. The top few can each get a short "where to start" note from a second, optional request.
-- **Storage.** The result is kept so it can be reread, and marked out of date when a fit check is added or redone. It belongs to no single application, which the `analyses` table does not allow today, so this needs a small schema change.
+- **Storage.** The result is kept so it can be reread, and marked out of date when a fit check is added or redone. It belongs to no single application, so the `analyses` table now allows an entry without one (migration 2).
 - **Limits.** It only knows about applications that have had a fit check, and it inherits their mistakes.
 
 This replaces the per-application "learning suggestions" of earlier versions of this plan: a gap that shows up once is rarely worth a course; one that shows up in most postings is.
@@ -237,11 +238,11 @@ Raised by the owner on 2026-12-02 and recorded here as an idea with a first asse
 - Every statement carries where it came from (the website, a register, the user's notes, the model's inference) and when, so hearsay and inference never read as fact, and a stale dossier is visibly stale.
 - A first version would be notes, website analysis and search links. Public facts and listed-company finances would be a second step after a spike. Bloomberg, scraping discussion sites and a tool-calling model are left out.
 
-**Open questions for the owner.**
+**Owner's answers (2026-12-02), and what follows from them.**
 
-- Is the main use interview preparation, or choosing where to apply? The first needs depth on a few companies, the second a quick view of many.
-- Would notes from conversations ever go to a hosted model, or only to one on this computer?
-- Are the companies of interest mostly listed or mostly private? That decides whether the finance sources are worth a spike.
+- *Main use: interview preparation.* So the dossier goes deep on a few companies instead of skimming many. It is opened from an application, suggested when one reaches a screen or interview, and "questions to ask" is a section of its own. A side-by-side view of many companies is not needed.
+- *Conversation notes: the user decides each time whether they stay on this computer or go to a model.* Writing notes never sends anything. Summarising is a separate action that goes to whichever model is set up, hosted or on this computer, after the usual confirmation showing exactly what leaves. That confirmation adds one line here: the notes may name other people. The owner expects to use the hosted model.
+- *Target companies: not chosen yet, probably both listed and private.* The first version is unchanged, since it does not depend on this. Importing an annual report as a PDF serves both kinds wherever a report exists. The spike on public facts and listed-company filings stays a second step, to be decided once real target companies show which sources would have helped.
 
 ### F4 Timeline
 
@@ -447,10 +448,12 @@ Each phase is reviewed by the owner before the next starts. The owner chose to w
 - Evidence the model quotes is checked against the CV after normalising ligatures, quotes, dashes, soft hyphens, words split across lines and this app's formatting marks. A requirement whose quote is not there is downgraded to unclear and says so.
 - Provider facts checked on 2026-12-01 (A8, A9). Mistral: `POST https://api.mistral.ai/v1/chat/completions`, bearer key, `response_format` of type `json_schema`. Its free mode may use inputs and outputs for training; pay-as-you-go has an opt-out under Admin, Privacy. Data is hosted in the EEA by default. Ollama documents `response_format` and JSON mode on its OpenAI-compatible endpoint but not schema enforcement, which the fallback covers. No call has yet been made with a real key.
 - The Rust core is now about 700 lines without tests, above the 500 first aimed for. The growth is the gate, which is the part that most needs to be in Rust.
-- Still to build in this phase: skills to develop across applications, fetching a posting from a URL with per-host approval, the company summary, and the model-based CV clean-up that is accepted only if no word changes.
+- Still to build in this phase: fetching a posting from a URL with per-host approval, the company summary, and the model-based CV clean-up that is accepted only if no word changes.
 - First contact with a real provider (2026-12-01): a request from the app reached Mistral and came back as 402, no billing set up. That confirms the native approval, the keychain and the request path work; a successful answer is still to be seen. Common refusals (bad key, no billing, rate limit, unknown model) are now explained in plain words.
 - Match score, built. The "Fit" column and the figure at the top of the fit check both come from one function over the saved statuses. To know when a score is out of date, each check is saved with a short fingerprint of the job description and CV it read, and the table compares that with a fingerprint of the two documents as they are now. This was chosen over comparing timestamps because it needs no schema change, is exact about what was actually sent (an edit made while waiting for the answer is caught), and a change that is undone stops counting. The cost is that loading the table reads the description and CV text of every application that has a fit check.
 - First successful answer from Mistral (2026-12-01), after pay-as-you-go was switched on: buying credits alone still gave 402. Each fit check now keeps the token counts the provider reports, summed over every request it took, and shows them beside the model and date. The app has no way to look prices up, so a cost estimate is shown only if the user enters the two prices per million tokens in Settings. They are stored with the model name and apply only to checks answered by that model.
+- Skills to develop, built (2026-12-02). A view of its own in the sidebar. The model is sent only the unmet requirement texts, each with a reference, and returns named groups of references; no company name and no CV go with them. The app drops references that do not exist, counts a requirement for one skill only, and ranks by applications. The result is saved together with the exact list it was made from, so it reads as out of date as soon as any fit check is added, redone or removed. Requirements the model leaves ungrouped (years of experience, location) are listed as not counted. The optional "where to start" note is not built. The send confirmation and the line showing model, tokens and cost are now shared by the fit check and this view.
+- Schema version 2. A database made by this build cannot be opened by an earlier build, which says so and stops; an older export is brought up to date when imported.
 
 **Repo hygiene (phase 0).** CI runs every check on each push to `main`. `.gitignore` excludes databases, exports, PDFs outside the fixtures folder, and environment files. Fixtures are synthetic: invented companies, a made-up CV. The coding agent is restricted by instruction to this one repository.
 

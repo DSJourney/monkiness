@@ -89,6 +89,11 @@ export async function loadTracked(today: string, quietDays: number): Promise<Tra
   })
 }
 
+export const listApplicationNames = () =>
+  query<{ id: number; company: string; role: string }>(
+    'SELECT id, company, role FROM applications',
+  )
+
 export async function createApplication(company: string, role: string, appliedOn: string | null) {
   const { last_insert_id: id } = await execute(
     'INSERT INTO applications (company, role) VALUES (?1, ?2)',

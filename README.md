@@ -12,7 +12,7 @@ The full design is in [docs/PLAN.md](docs/PLAN.md).
 
 ## Status
 
-Phase 2: applications can be tracked with their event history, a status worked out from those events, search, sorting and CSV export. Each can hold its job description and the CV version sent, with an offline check of which terms from the posting the CV contains. With a language model set up, a fit check compares the two requirement by requirement and gives each application a match score. Data can be exported and imported as one file. Further features arrive phase by phase as listed in the plan.
+Phase 2: applications can be tracked with their event history, a status worked out from those events, search, sorting and CSV export. Each can hold its job description and the CV version sent, with an offline check of which terms from the posting the CV contains. With a language model set up, a fit check compares the two requirement by requirement and gives each application a match score, and a skills view ranks what the postings keep asking for that the CV does not show. Data can be exported and imported as one file. Further features arrive phase by phase as listed in the plan.
 
 ## How it works
 

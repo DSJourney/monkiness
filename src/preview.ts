@@ -87,49 +87,79 @@ SQL: Advanced (PostgreSQL)
 R: Advanced
 dbt: Intermediate`
 
-const requirement = (id: string, status: string) => ({
-  id,
-  text: 'A requirement from the posting',
-  kind: 'must_have',
-  status,
-  evidence: '',
-  note: '',
-})
-
-const earlier = (statuses: string[], inputs: string) =>
+const earlier = (requirements: [text: string, status: string][], inputs: string) =>
   JSON.stringify({
-    summary: 'An earlier check, here to show the Fit column.',
-    requirements: statuses.map((status, index) => requirement(`r${index + 1}`, status)),
+    summary: 'An earlier check, here to show the Fit column and the skills ranking.',
+    requirements: requirements.map(([text, status], index) => ({
+      id: `r${index + 1}`,
+      text,
+      kind: 'must_have',
+      status,
+      evidence: '',
+      note: '',
+    })),
     suggestions: [],
     warnings: [],
     inputs,
   })
 
+type Stored = {
+  application_id: number | null
+  kind: string
+  model: string
+  created_at: string
+  result_json: string
+  description?: string
+  cv?: string
+}
+
 // The latest fit check per application, beside the documents as they are now. The second
 // was run on documents that have changed since, so its score shows as out of date.
-const analyses = [
+const analyses: Stored[] = [
   {
     application_id: 2,
+    kind: 'fit_llm',
     model: 'mistral-medium-latest',
     created_at: new Date().toISOString(),
-    result_json: earlier(['met', 'met', 'partial', 'missing'], fingerprint('posting', 'cv')),
+    result_json: earlier(
+      [
+        ['Strong SQL', 'met'],
+        ['Stakeholder communication', 'met'],
+        ['Experience with AWS or GCP', 'partial'],
+        ['Data modelling with dbt', 'missing'],
+      ],
+      fingerprint('posting', 'cv'),
+    ),
     description: 'posting',
     cv: 'cv',
   },
   {
     application_id: 3,
+    kind: 'fit_llm',
     model: 'mistral-medium-latest',
     created_at: new Date().toISOString(),
-    result_json: earlier(['met', 'missing', 'missing'], fingerprint('posting', 'cv')),
+    result_json: earlier(
+      [
+        ['Experimentation and A/B testing', 'met'],
+        ['Cloud data warehouses such as BigQuery', 'missing'],
+        ['7+ years of experience', 'missing'],
+      ],
+      fingerprint('posting', 'cv'),
+    ),
     description: 'posting, edited since',
     cv: 'cv',
   },
 ]
 
+const fitChecks = () => analyses.filter((analysis) => analysis.kind === 'fit_llm')
+
 function rows(sql: string, params: unknown[]) {
-  if (sql.includes('FROM analyses f')) return analyses
+  if (sql.includes('FROM analyses f') || sql.includes('application_id IS NOT NULL'))
+    return fitChecks()
   if (sql.includes('FROM analyses'))
-    return analyses.filter((analysis) => analysis.application_id === params[0])
+    return analyses.filter(
+      (analysis) => analysis.application_id === params[0] && analysis.kind === params[1],
+    )
   if (sql.includes('FROM settings') && params[0] === 'llm_prices')
     return [{ value: JSON.stringify({ model: 'mistral-medium-latest', input: 0.5, output: 1.5 }) }]
   if (sql.includes("d.kind = 'cv'"))
@@ -163,33 +193,61 @@ const fit = {
   warnings: [],
 }
 
+// Stands in for the model on a skills request: groups the listed requirements by a few key
+// words, leaves out the ones about years, and names one reference that does not exist.
+function grouping(listed: string) {
+  const groups = new Map<string, string[]>()
+  for (const [, ref, text] of listed.matchAll(/^(g\d+): (.*)$/gm)) {
+    if (/years/i.test(text)) continue
+    const name = /aws|gcp|azure|cloud|bigquery/i.test(text)
+      ? 'Cloud platforms'
+      : /python/i.test(text)
+        ? 'Python'
+        : text
+    groups.set(name, [...(groups.get(name) ?? []), ref])
+  }
+  const skills = [...groups].map(([name, requirements]) => ({ name, requirements }))
+  skills[0]?.requirements.push('g99')
+  return { skills }
+}
+
 mockWindows('main')
 mockIPC((command, payload) => {
-  const { sql, params } = (payload ?? {}) as { sql?: string; params?: unknown[] }
+  const { sql, params, purpose, body } = (payload ?? {}) as {
+    sql?: string
+    params?: unknown[]
+    purpose?: string
+    body?: { messages: { content: string }[] }
+  }
   if (command === 'app_info')
-    return { data_path: '(browser preview)', schema_version: 1, development: true }
+    return { data_path: '(browser preview)', schema_version: 2, development: true }
   if (command === 'db_query') return rows(sql ?? '', params ?? [])
   if (command === 'llm_status')
     return { base_url: 'https://api.mistral.ai/v1', model: 'mistral-medium-latest', host: 'api.mistral.ai', local: false, key_saved: true }
-  if (command === 'llm_request')
+  if (command === 'llm_request') {
+    const answer = purpose === 'skills' ? grouping(body?.messages.at(-1)?.content ?? '') : fit
     return new Promise((resolve) =>
       setTimeout(
         () =>
           resolve({
-            choices: [{ message: { content: JSON.stringify(fit) } }],
+            choices: [{ message: { content: JSON.stringify(answer) } }],
             usage: { prompt_tokens: 2140, completion_tokens: 870 },
           }),
         1500,
       ),
     )
+  }
   if (command === 'outbound_log')
     return [{ at: Math.floor(Date.now() / 1000) - 600, service: 'llm', purpose: 'fit', host: 'api.mistral.ai', bytes_sent: 6200, outcome: 'ok' }]
   if (command === 'db_execute') {
     if (sql?.includes('INTO analyses')) {
-      const application_id = Number(params?.[0])
-      const index = analyses.findIndex((analysis) => analysis.application_id === application_id)
+      const [application_id, kind] = params as [number | null, string]
+      const index = analyses.findIndex(
+        (analysis) => analysis.application_id === application_id && analysis.kind === kind,
+      )
       analyses.splice(index < 0 ? analyses.length : index, 1, {
         application_id,
+        kind,
         model: String(params?.[3]),
         created_at: new Date().toISOString(),
         result_json: String(params?.[4]),

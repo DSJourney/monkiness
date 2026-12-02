@@ -14,7 +14,7 @@
   let entries = $state<Entry[]>([])
   invoke<Entry[]>('outbound_log').then((log) => (entries = log))
 
-  const KNOWN: Record<string, TextKey> = { fit: 'purpose.fit' }
+  const KNOWN: Record<string, TextKey> = { fit: 'purpose.fit', skills: 'purpose.skills' }
   const size = (bytes: number) => `${(bytes / 1024).toFixed(1)} KB`
 </script>
 

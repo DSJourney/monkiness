@@ -10,7 +10,10 @@ use std::path::{Path, PathBuf};
 const APPLICATION_ID: i64 = 0x4D4E_4B53;
 
 /// Applied in order. The number already applied is stored in `PRAGMA user_version`.
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_init.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_init.sql"),
+    include_str!("../migrations/0002_shared_analyses.sql"),
+];
 
 pub type Row = Map<String, Json>;
 
@@ -244,6 +247,39 @@ mod tests {
         )
         .unwrap();
         assert_eq!(tables[0]["n"], json!(8));
+    }
+
+    #[test]
+    fn a_file_from_the_first_version_is_brought_up_to_date_with_its_analyses() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.db");
+        {
+            let old = Connection::open(&path).unwrap();
+            old.execute_batch(MIGRATIONS[0]).unwrap();
+            old.pragma_update(None, "user_version", 1).unwrap();
+            old.execute_batch(
+                "INSERT INTO applications (company, role) VALUES ('Acme', 'Analyst');
+                 INSERT INTO analyses (application_id, kind, result_json) VALUES (1, 'fit_llm', '{}');",
+            )
+            .unwrap();
+        }
+
+        let conn = open(&path).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), MIGRATIONS.len());
+        // What was there is kept, and an analysis no longer has to belong to an application.
+        execute(
+            &conn,
+            "INSERT INTO analyses (kind, result_json) VALUES ('skills', '{}')",
+            &[],
+        )
+        .unwrap();
+        let kinds = query(&conn, "SELECT kind FROM analyses ORDER BY id", &[]).unwrap();
+        assert_eq!(kinds[0]["kind"], json!("fit_llm"));
+        assert_eq!(kinds[1]["kind"], json!("skills"));
+        // Deleting the application still takes its own analyses with it, and only those.
+        execute(&conn, "DELETE FROM applications", &[]).unwrap();
+        let left = query(&conn, "SELECT kind FROM analyses", &[]).unwrap();
+        assert_eq!(left.len(), 1);
     }
 
     #[test]

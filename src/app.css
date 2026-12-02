@@ -284,3 +284,50 @@ button.danger {
 .status[data-tone='muted'] {
   color: var(--text-2);
 }
+
+/* Sheet: a large dialog with a header bar and a scrolling body */
+
+dialog.sheet {
+  width: min(760px, calc(100vw - 96px));
+  height: min(820px, calc(100vh - 96px));
+  padding: 0;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-panel);
+  background: var(--surface-card);
+  color: var(--text-1);
+}
+
+dialog.sheet[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.sheet::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+
+dialog.sheet > header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-5);
+  border-bottom: 1px solid var(--hairline);
+}
+
+dialog.sheet > header h2 {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 16px;
+}
+
+dialog.sheet > .scroll {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  overflow: auto;
+  padding: var(--space-4) var(--space-5) var(--space-6);
+}
