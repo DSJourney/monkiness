@@ -10,8 +10,11 @@
     type Theme,
   } from '../lib/settings'
   import { t } from '../lib/text'
+  import Fold from './Fold.svelte'
+  import Help from './Help.svelte'
   import LlmSettings from './LlmSettings.svelte'
   import OutboundLog from './OutboundLog.svelte'
+  import Websites from './Websites.svelte'
 
   let dataPath = $state('')
   let quietDays = $state<number>()
@@ -63,53 +66,69 @@
   run(load)
 </script>
 
+<!-- Each section is a row that says where it stands and opens to show its controls. -->
 <div class="scroller">
   <div class="page">
-    <h1>{t('nav.settings')}</h1>
+    <header>
+      <h1>{t('nav.settings')}</h1>
+      <p class="secondary">{t('settings.intro')}</p>
+    </header>
 
-  <section>
-    <label class="field">
-      <span>{t('settings.appearance')}</span>
-      <select bind:value={theme} onchange={() => run(() => setTheme(theme))}>
-        {#each THEMES as option (option)}
-          <option value={option}>{t(`theme.${option}`)}</option>
-        {/each}
-      </select>
-    </label>
-  </section>
-
-  <section>
-    <label class="field">
-      <span>{t('settings.quietDays')}</span>
-      <input type="number" min="1" max="365" value={quietDays} onchange={saveQuietDays} />
-    </label>
-  </section>
-
-  <LlmSettings />
-
-  <OutboundLog />
-
-  {#if ignoredTerms}
-    <section>
-      <p>{t('settings.ignoredTerms', { n: ignoredTerms })}</p>
-      <div class="actions">
-        <button onclick={() => run(() => setIgnoredTerms(new Set()).then(load))}>
-          {t('settings.clearIgnored')}
-        </button>
+    <Fold
+      title={t('settings.general')}
+      state={`${t(`theme.${theme}`)} · ${t('settings.quietState', { n: quietDays ?? '' })}`}
+    >
+      <label class="field">
+        <span>{t('settings.appearance')}</span>
+        <select bind:value={theme} onchange={() => run(() => setTheme(theme))}>
+          {#each THEMES as option (option)}
+            <option value={option}>{t(`theme.${option}`)}</option>
+          {/each}
+        </select>
+      </label>
+      <div class="field">
+        <span class="caption">
+          <label for="quiet-days">{t('settings.quietDays')}</label>
+          <Help text={t('help.quiet')} />
+        </span>
+        <input
+          id="quiet-days"
+          type="number"
+          min="1"
+          max="365"
+          value={quietDays}
+          onchange={saveQuietDays}
+        />
       </div>
-    </section>
-  {/if}
+    </Fold>
 
-  <section>
-    <h2>{t('data.heading')}</h2>
-    <p class="secondary">{t('data.location')}</p>
-    <p class="path selectable">{dataPath}</p>
-    <div class="actions">
-      <button onclick={exportData} disabled={busy}>{t('data.export')}</button>
-      <button onclick={importData} disabled={busy}>{t('data.import')}</button>
-    </div>
+    <LlmSettings />
+
+    <Websites />
+
+    <OutboundLog />
+
+    {#if ignoredTerms}
+      <Fold title={t('settings.match')} state={t('settings.ignoredState', { n: ignoredTerms })}>
+        <p class="secondary">{t('settings.ignoredTerms')}</p>
+        <div class="actions">
+          <button onclick={() => run(() => setIgnoredTerms(new Set()).then(load))}>
+            {t('settings.clearIgnored')}
+          </button>
+        </div>
+      </Fold>
+    {/if}
+
+    <Fold title={t('data.heading')} help={t('help.data')} state={t('data.state')}>
+      <p class="secondary">{t('data.location')}</p>
+      <p class="path selectable">{dataPath}</p>
+      <div class="actions">
+        <button onclick={exportData} disabled={busy}>{t('data.export')}</button>
+        <button onclick={importData} disabled={busy}>{t('data.import')}</button>
+      </div>
+    </Fold>
+
     <p class="secondary selectable" role="status">{message}</p>
-  </section>
   </div>
 </div>
 
@@ -122,15 +141,16 @@
   .page {
     display: flex;
     flex-direction: column;
-    gap: var(--space-8);
+    gap: var(--space-3);
     max-width: 640px;
     padding: var(--space-6) var(--space-8);
   }
 
-  section {
+  header {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
+    margin-bottom: var(--space-3);
   }
 
   .field input {
@@ -150,6 +170,5 @@
   .actions {
     display: flex;
     gap: var(--space-2);
-    margin-top: var(--space-2);
   }
 </style>

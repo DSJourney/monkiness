@@ -228,6 +228,7 @@
   <JobDescription
     applicationId={application.id}
     title={`${application.role} · ${application.company}`}
+    url={application.url}
     onloaded={(text) => (description = text)}
     {onchange}
   />

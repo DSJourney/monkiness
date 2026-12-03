@@ -1,6 +1,7 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core'
   import { formatSeconds, t, type TextKey } from '../lib/text'
+  import Fold from './Fold.svelte'
 
   type Entry = {
     at: number
@@ -14,14 +15,21 @@
   let entries = $state<Entry[]>([])
   invoke<Entry[]>('outbound_log').then((log) => (entries = log))
 
-  const KNOWN: Record<string, TextKey> = { fit: 'purpose.fit', skills: 'purpose.skills' }
+  const KNOWN: Record<string, TextKey> = {
+    fit: 'purpose.fit',
+    skills: 'purpose.skills',
+    posting: 'purpose.posting',
+  }
   const size = (bytes: number) => `${(bytes / 1024).toFixed(1)} KB`
 </script>
 
-<section>
-  <h2>{t('log.heading')}</h2>
+<Fold
+  title={t('log.heading')}
+  help={t('help.log')}
+  state={t(entries.length ? 'log.state' : 'log.none', { n: entries.length })}
+>
+  <p class="secondary">{t(entries.length ? 'log.intro' : 'log.empty')}</p>
   {#if entries.length}
-    <p class="secondary">{t('log.intro')}</p>
     <table>
       <thead>
         <tr>
@@ -44,18 +52,10 @@
         {/each}
       </tbody>
     </table>
-  {:else}
-    <p class="secondary">{t('log.empty')}</p>
   {/if}
-</section>
+</Fold>
 
 <style>
-  section {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-  }
-
   table {
     border-collapse: collapse;
     font-size: 12px;

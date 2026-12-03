@@ -174,6 +174,65 @@ fn llm_cancel(egress: State<egress::Egress>, id: String) {
     egress.cancel(&id);
 }
 
+/// How many redirects a page fetch follows before giving up.
+const MAX_HOPS: usize = 5;
+
+/// Fetches a web page the user asked for. A website is contacted only once the user has
+/// allowed it by name in a native dialog, which the interface cannot answer for them; a
+/// redirect is checked as the first address was, and asks again if it leads to another site.
+/// Returns None if the user says no.
+#[tauri::command]
+async fn page_fetch(
+    app: AppHandle,
+    store: State<'_, policy::Store>,
+    egress: State<'_, egress::Egress>,
+    url: String,
+) -> Result<Option<egress::Page>, String> {
+    let mut url = policy::page_address(&url)?;
+    egress.pace()?;
+    for _ in 0..MAX_HOPS {
+        let site = policy::site_of(&url);
+        if !store.get().sites.contains(&site) {
+            let allowed = app
+                .dialog()
+                .message(format!(
+                    "Monkiness will fetch the page you asked for from:\n\n{site}\n\nThe website sees the address of the page and your IP address, as it would if you opened it in a browser. No cookies and no sign-in are used.\n\nLater pages from this website are fetched without asking. You can withdraw this in Settings."
+                ))
+                .title("Allow this website?")
+                .kind(MessageDialogKind::Warning)
+                .buttons(MessageDialogButtons::OkCancelCustom(
+                    "Allow".into(),
+                    "Cancel".into(),
+                ))
+                .blocking_show();
+            if !allowed {
+                return Ok(None);
+            }
+            store.update(|policy| {
+                policy.sites.push(site.clone());
+                policy.sites.sort();
+            })?;
+        }
+        match egress.page(&store, &url, "posting").await? {
+            egress::Fetched::Page(page) => return Ok(Some(page)),
+            egress::Fetched::Redirect(next) => url = policy::page_address(&next)?,
+        }
+    }
+    Err("The website redirected too many times.".into())
+}
+
+/// The websites pages may be fetched from.
+#[tauri::command]
+fn page_sites(store: State<policy::Store>) -> Vec<String> {
+    store.get().sites
+}
+
+/// Takes a website off that list. Taking permission away needs no confirmation.
+#[tauri::command]
+fn page_forget(store: State<policy::Store>, site: String) -> Result<(), String> {
+    store.update(|policy| policy.sites.retain(|allowed| allowed != &site))
+}
+
 /// The most recent outbound requests, newest first.
 #[tauri::command]
 fn outbound_log(store: State<policy::Store>) -> Vec<policy::LogEntry> {
@@ -285,6 +344,9 @@ pub fn run() {
             llm_forget,
             llm_request,
             llm_cancel,
+            page_fetch,
+            page_sites,
+            page_forget,
             outbound_log
         ])
         .run(tauri::generate_context!())

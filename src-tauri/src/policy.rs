@@ -7,6 +7,7 @@
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -26,6 +27,9 @@ pub struct Llm {
 pub struct Policy {
     #[serde(default)]
     pub llm: Option<Llm>,
+    /// The websites pages may be fetched from, each under the name `site_of` gives it.
+    #[serde(default)]
+    pub sites: Vec<String>,
 }
 
 /// One outbound request, as shown to the user in Settings.
@@ -142,6 +146,66 @@ pub fn chat_endpoint(base_url: &str) -> Result<Url, String> {
     Url::parse(&format!("{root}/chat/completions")).map_err(|e| e.to_string())
 }
 
+/// Whether an address is out on the internet, not this computer or the network around it.
+/// A page fetch may only go to such an address, whatever name led there.
+pub fn is_public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            let [first, second, ..] = ip.octets();
+            let reserved = first == 0
+                || first >= 240
+                // Shared by internet providers between their own customers.
+                || (first == 100 && (64..128).contains(&second));
+            !(reserved
+                || ip.is_private()
+                || ip.is_loopback()
+                || ip.is_link_local()
+                || ip.is_multicast()
+                || ip.is_documentation())
+        }
+        IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
+            Some(inner) => is_public(IpAddr::V4(inner)),
+            None => {
+                let first = ip.segments()[0];
+                let local_network = first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfe80;
+                !(local_network || ip.is_loopback() || ip.is_unspecified() || ip.is_multicast())
+            }
+        },
+    }
+}
+
+/// Checks the address of a web page to fetch: https, a named host on the internet, and no
+/// user name or password. A name is checked again when it is looked up (see `egress`).
+pub fn page_address(address: &str) -> Result<Url, String> {
+    let url = Url::parse(address.trim()).map_err(|_| {
+        "That is not a complete address. It should look like https://example.com/jobs/123"
+            .to_string()
+    })?;
+    if url.scheme() != "https" {
+        return Err("Only pages whose address starts with https:// can be fetched.".into());
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("The address must not contain a user name or password.".into());
+    }
+    let public = match url.host() {
+        Some(url::Host::Domain(_)) => !is_local(&url),
+        Some(url::Host::Ipv4(ip)) => is_public(IpAddr::V4(ip)),
+        Some(url::Host::Ipv6(ip)) => is_public(IpAddr::V6(ip)),
+        None => false,
+    };
+    if !public {
+        return Err("Pages on this computer or your local network are not fetched.".into());
+    }
+    Ok(url)
+}
+
+/// The name a website is allowed under and shown as: its host without a leading "www.",
+/// which is the same site to its owner and its visitors, and with a non-standard port.
+pub fn site_of(url: &Url) -> String {
+    let host = host_of(url);
+    host.strip_prefix("www.").unwrap_or(&host).to_string()
+}
+
 /// The host as shown to the user and written to the log, with a non-standard port.
 pub fn host_of(url: &Url) -> String {
     match (url.host_str(), url.port()) {
@@ -205,6 +269,53 @@ mod tests {
     }
 
     #[test]
+    fn only_public_https_pages_may_be_fetched() {
+        assert!(page_address(" https://careers.example.com/jobs/123?ref=x ").is_ok());
+        for refused in [
+            "http://careers.example.com/jobs/123",
+            "file:///etc/passwd",
+            "careers.example.com/jobs/123",
+            "https://user:secret@example.com/",
+            "https://localhost/admin",
+            "https://127.0.0.1/",
+            "https://192.168.1.1/",
+            "https://10.0.0.8:8443/",
+            "https://169.254.169.254/latest/meta-data",
+            "https://[::1]/",
+            "https://[fd00::1]/",
+            "https://[::ffff:192.168.1.1]/",
+        ] {
+            assert!(page_address(refused).is_err(), "{refused}");
+        }
+        assert!(page_address("https://93.184.215.14/").is_ok());
+    }
+
+    #[test]
+    fn addresses_around_this_computer_are_not_public() {
+        for local in [
+            "0.0.0.0",
+            "100.64.0.1",
+            "172.16.5.4",
+            "224.0.0.1",
+            "255.255.255.255",
+            "fe80::1",
+        ] {
+            assert!(!is_public(local.parse().unwrap()), "{local}");
+        }
+        for public in ["1.1.1.1", "100.128.0.1", "2606:4700::1111"] {
+            assert!(is_public(public.parse().unwrap()), "{public}");
+        }
+    }
+
+    #[test]
+    fn a_website_is_named_without_www() {
+        let named = |address| site_of(&page_address(address).unwrap());
+        assert_eq!(named("https://www.example.com/jobs"), "example.com");
+        assert_eq!(named("https://jobs.example.com/1"), "jobs.example.com");
+        assert_eq!(named("https://www.example.com:8443/"), "example.com:8443");
+    }
+
+    #[test]
     fn the_policy_survives_a_restart_and_builds_do_not_share_it() {
         let dir = tempfile::tempdir().unwrap();
         let llm = Llm {
@@ -213,10 +324,15 @@ mod tests {
             key_saved: true,
         };
         Store::open(dir.path(), false)
-            .update(|p| p.llm = Some(llm.clone()))
+            .update(|p| {
+                p.llm = Some(llm.clone());
+                p.sites.push("example.com".into());
+            })
             .unwrap();
 
-        assert_eq!(Store::open(dir.path(), false).get().llm, Some(llm));
+        let reopened = Store::open(dir.path(), false).get();
+        assert_eq!(reopened.llm, Some(llm));
+        assert_eq!(reopened.sites, vec!["example.com"]);
         assert_eq!(Store::open(dir.path(), true).get(), Policy::default());
     }
 

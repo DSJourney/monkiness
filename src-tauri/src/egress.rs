@@ -3,16 +3,85 @@
 //! policy the user approved, sent, and written to the log.
 
 use crate::policy::{self, LogEntry, Store};
+use reqwest::Url;
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
+use serde::Serialize;
 use serde_json::Value as Json;
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
 /// A hosted model answers within this, or the request is given up.
 const HOSTED_TIMEOUT: Duration = Duration::from_secs(120);
 /// A model running on a laptop can be slow.
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// A web page answers within this, or the fetch is given up.
+const PAGE_TIMEOUT: Duration = Duration::from_secs(20);
+/// A page larger than this is not a job posting.
+const MAX_PAGE: usize = 3 * 1024 * 1024;
+/// The least time between two page fetches, so that no website is asked in quick succession.
+const PAGE_INTERVAL: Duration = Duration::from_secs(2);
+
+/// Headers by which Amazon's and Cloudflare's protection services mark such a test.
+const CHALLENGE_HEADERS: [&str; 2] = ["x-amzn-waf-action", "cf-mitigated"];
+const CHALLENGED: &str = "This website checks that each visitor is a person using a browser before it shows a page, and the app does not try to get past that. Open the posting in your browser, copy it, and paste it here.";
+
+const LOCAL_ADDRESS: &str = "Pages on this computer or your local network are not fetched.";
+
+/// Looks names up for page fetches and refuses any that lead to this computer or the
+/// network around it, so that a public-looking name cannot be used to reach a private one.
+struct PublicOnly;
+
+impl Resolve for PublicOnly {
+    fn resolve(&self, name: Name) -> Resolving {
+        Box::pin(async move {
+            let found: Vec<SocketAddr> =
+                tokio::net::lookup_host((name.as_str(), 0)).await?.collect();
+            if found.iter().any(|address| !policy::is_public(address.ip())) {
+                return Err(LOCAL_ADDRESS.into());
+            }
+            Ok(Box::new(found.into_iter()) as Addrs)
+        })
+    }
+}
+
+/// A fetched web page: where it was found and its markup, for the interface to read.
+#[derive(Serialize, Debug)]
+pub struct Page {
+    pub url: String,
+    pub html: String,
+}
+
+#[derive(Debug)]
+pub enum Fetched {
+    Page(Page),
+    /// The website points elsewhere. Not followed here: the caller checks the new address
+    /// as it checked the first.
+    Redirect(String),
+}
+
+/// What a refusal from a website most likely means, in plain words.
+fn explain_page(status: reqwest::StatusCode) -> &'static str {
+    match status.as_u16() {
+        401 | 403 => "The website will not show this page to a visitor who is not signed in.",
+        404 | 410 => "The website says this page does not exist any more.",
+        429 | 999 => "The website is limiting automated visits. Try again later.",
+        500..=599 => "The website is having trouble. Try again later.",
+        _ => "The website refused the request.",
+    }
+}
+
+/// The first cause of a failed request, which says more than the library's summary of it.
+fn root_cause(error: &dyn std::error::Error) -> String {
+    let mut cause = error;
+    while let Some(deeper) = cause.source() {
+        cause = deeper;
+    }
+    cause.to_string()
+}
 
 /// Where the API key is kept in the operating system's credential store.
 const KEY_ACCOUNT: &str = "language-model-api-key";
@@ -31,6 +100,9 @@ fn explain(status: reqwest::StatusCode) -> &'static str {
 
 pub struct Egress {
     client: reqwest::Client,
+    /// For web pages: https only, and only to addresses out on the internet.
+    pages: reqwest::Client,
+    last_page: Mutex<Option<Instant>>,
     /// Requests in flight, by the id the interface gave them, so each can be cancelled.
     running: Mutex<HashMap<String, oneshot::Sender<()>>>,
     key_service: &'static str,
@@ -38,14 +110,22 @@ pub struct Egress {
 
 impl Egress {
     pub fn new(development: bool) -> Result<Self, String> {
-        let client = reqwest::Client::builder()
-            // A redirect could lead to a host the user never approved.
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("Monkiness/", env!("CARGO_PKG_VERSION")))
+        let builder = || {
+            reqwest::Client::builder()
+                // A redirect could lead to a host the user never approved.
+                .redirect(reqwest::redirect::Policy::none())
+                .user_agent(concat!("Monkiness/", env!("CARGO_PKG_VERSION")))
+        };
+        let client = builder().build().map_err(|e| e.to_string())?;
+        let pages = builder()
+            .https_only(true)
+            .dns_resolver(PublicOnly)
             .build()
             .map_err(|e| e.to_string())?;
         Ok(Egress {
             client,
+            pages,
+            last_page: Mutex::new(None),
             running: Mutex::new(HashMap::new()),
             key_service: if development {
                 "com.monkiness.desktop.dev"
@@ -84,6 +164,116 @@ impl Egress {
         if let Some(stop) = self.running.lock().unwrap().remove(id) {
             let _ = stop.send(());
         }
+    }
+
+    /// Refuses a page fetch that follows another too closely.
+    pub fn pace(&self) -> Result<(), String> {
+        let mut last = self.last_page.lock().unwrap();
+        if last.is_some_and(|at| at.elapsed() < PAGE_INTERVAL) {
+            return Err("Wait a moment before fetching another page.".into());
+        }
+        *last = Some(Instant::now());
+        Ok(())
+    }
+
+    /// Fetches one web page from a website the user has allowed, and logs it. Sends the
+    /// address and nothing else: no cookies, no sign-in.
+    pub async fn page(&self, store: &Store, url: &Url, purpose: &str) -> Result<Fetched, String> {
+        let site = policy::site_of(url);
+        if !store.get().sites.contains(&site) {
+            return Err(format!("{site} is not a website you have allowed."));
+        }
+        let outcome = self.get_page(url).await;
+        store.record(&LogEntry {
+            at: policy::now(),
+            service: "page".into(),
+            purpose: purpose.into(),
+            host: site,
+            bytes_sent: url.as_str().len(),
+            outcome: match &outcome {
+                Ok(Fetched::Page(_)) => "ok".into(),
+                Ok(Fetched::Redirect(_)) => "redirected".into(),
+                Err(reason) => reason.chars().take(200).collect(),
+            },
+        });
+        outcome
+    }
+
+    async fn get_page(&self, url: &Url) -> Result<Fetched, String> {
+        let unreachable = |e: reqwest::Error| {
+            if e.is_timeout() {
+                "The website took too long to answer.".to_string()
+            } else {
+                format!("The website could not be reached: {}", root_cause(&e))
+            }
+        };
+        let mut response = self
+            .pages
+            .get(url.clone())
+            .header("Accept", "text/html,application/xhtml+xml")
+            .timeout(PAGE_TIMEOUT)
+            .send()
+            .await
+            .map_err(unreachable)?;
+
+        let status = response.status();
+        let header = |name: &str| {
+            response
+                .headers()
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default()
+                .to_string()
+        };
+        // Some websites answer a first visit with a test that only a browser run by a
+        // person passes, and say so in a header. The app stops there: it does not try to
+        // pass for one.
+        if CHALLENGE_HEADERS
+            .iter()
+            .any(|name| !header(name).is_empty())
+        {
+            return Err(CHALLENGED.into());
+        }
+        if status.is_redirection() {
+            return url
+                .join(&header("location"))
+                .map(|next| Fetched::Redirect(next.into()))
+                .map_err(|_| "The website redirected to an address that makes no sense.".into());
+        }
+        if !status.is_success() {
+            return Err(format!(
+                "{} (The website answered {status}.)",
+                explain_page(status)
+            ));
+        }
+        let kind = header("content-type").to_lowercase();
+        if !(kind.starts_with("text/html") || kind.starts_with("application/xhtml+xml")) {
+            return Err("That address does not lead to a web page.".into());
+        }
+
+        let too_large = || "The page is too large to be a job posting.".to_string();
+        if response
+            .content_length()
+            .is_some_and(|length| length > MAX_PAGE as u64)
+        {
+            return Err(too_large());
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(unreachable)? {
+            if bytes.len() + chunk.len() > MAX_PAGE {
+                return Err(too_large());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let encoding = kind
+            .split(';')
+            .find_map(|part| part.trim().strip_prefix("charset="))
+            .and_then(|label| encoding_rs::Encoding::for_label(label.trim_matches('"').as_bytes()))
+            .unwrap_or(encoding_rs::UTF_8);
+        Ok(Fetched::Page(Page {
+            url: url.to_string(),
+            html: encoding.decode(&bytes).0.into_owned(),
+        }))
     }
 
     /// Sends a chat request to the approved model and returns its JSON answer.
@@ -175,12 +365,26 @@ mod tests {
         reply: &str,
         delay: Duration,
     ) -> (String, tokio::task::JoinHandle<String>) {
+        let head = format!("{status}\r\nContent-Type: application/json");
+        let (address, received) = serving(&head, reply.as_bytes(), delay).await;
+        (format!("{address}/v1"), received)
+    }
+
+    /// A stand-in server for any kind of answer: `head` is the status and the headers that
+    /// matter to the test.
+    async fn serving(
+        head: &str,
+        reply: &[u8],
+        delay: Duration,
+    ) -> (String, tokio::task::JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = format!("http://{}/v1", listener.local_addr().unwrap());
-        let response = format!(
-            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let mut response = format!(
+            "HTTP/1.1 {head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             reply.len()
-        );
+        )
+        .into_bytes();
+        response.extend_from_slice(reply);
         let received = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut request = Vec::new();
@@ -205,7 +409,7 @@ mod tests {
                 }
             }
             tokio::time::sleep(delay).await;
-            let _ = socket.write_all(response.as_bytes()).await;
+            let _ = socket.write_all(&response).await;
             String::from_utf8_lossy(&request).into_owned()
         });
         (address, received)
@@ -335,5 +539,179 @@ mod tests {
             .unwrap_err();
         assert!(error.contains("No API key"));
         assert!(store.recent(10).is_empty());
+    }
+
+    /// An `Egress` whose page fetches can reach the stand-in server on this computer,
+    /// which the real one refuses to do, and a policy that allows that server.
+    fn fetching(dir: &std::path::Path, address: &str) -> (Egress, Store, Url) {
+        let mut egress = Egress::new(false).unwrap();
+        egress.pages = egress.client.clone();
+        let url = Url::parse(&format!("{address}/jobs/123")).unwrap();
+        let store = Store::open(dir, false);
+        store
+            .update(|policy| policy.sites.push(policy::site_of(&url)))
+            .unwrap();
+        (egress, store, url)
+    }
+
+    #[tokio::test]
+    async fn a_page_from_an_allowed_website_is_fetched_and_logged() {
+        let dir = tempfile::tempdir().unwrap();
+        let (address, received) = serving(
+            "200 OK\r\nContent-Type: text/html; charset=utf-8",
+            "<h1>Analyst</h1>".as_bytes(),
+            Duration::ZERO,
+        )
+        .await;
+        let (egress, store, url) = fetching(dir.path(), &address);
+
+        let Fetched::Page(page) = egress.page(&store, &url, "posting").await.unwrap() else {
+            panic!("expected a page");
+        };
+        assert_eq!(page.html, "<h1>Analyst</h1>");
+        assert_eq!(page.url, url.as_str());
+
+        // The website learns the address asked for and which app asks, and nothing else.
+        let request = received.await.unwrap().to_lowercase();
+        assert!(request.starts_with("get /jobs/123 "));
+        assert!(request.contains("user-agent: monkiness/"));
+        assert!(!request.contains("cookie:") && !request.contains("authorization:"));
+
+        let log = store.recent(10);
+        assert_eq!(log.len(), 1);
+        assert_eq!(
+            (
+                log[0].service.as_str(),
+                log[0].purpose.as_str(),
+                log[0].outcome.as_str()
+            ),
+            ("page", "posting", "ok")
+        );
+        assert!(log[0].host.starts_with("127.0.0.1:"));
+    }
+
+    #[tokio::test]
+    async fn a_website_that_was_not_allowed_is_not_contacted() {
+        let dir = tempfile::tempdir().unwrap();
+        let (egress, _, url) = fetching(dir.path(), "http://127.0.0.1:9");
+        let nothing_allowed = Store::open(&dir.path().join("elsewhere"), false);
+        let error = egress
+            .page(&nothing_allowed, &url, "posting")
+            .await
+            .unwrap_err();
+        assert!(error.contains("not a website you have allowed"), "{error}");
+        assert!(nothing_allowed.recent(10).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_redirect_is_handed_back_and_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (address, _received) = serving(
+            "302 Found\r\nLocation: /sign-in?next=1",
+            b"",
+            Duration::ZERO,
+        )
+        .await;
+        let (egress, store, url) = fetching(dir.path(), &address);
+
+        let Fetched::Redirect(next) = egress.page(&store, &url, "posting").await.unwrap() else {
+            panic!("expected a redirect");
+        };
+        assert_eq!(next, format!("{address}/sign-in?next=1"));
+        assert_eq!(store.recent(1)[0].outcome, "redirected");
+    }
+
+    #[tokio::test]
+    async fn only_a_web_page_of_reasonable_size_is_accepted() {
+        let dir = tempfile::tempdir().unwrap();
+        let (address, _received) = serving(
+            "200 OK\r\nContent-Type: application/pdf",
+            b"%PDF",
+            Duration::ZERO,
+        )
+        .await;
+        let (egress, store, url) = fetching(dir.path(), &address);
+        let error = egress.page(&store, &url, "posting").await.unwrap_err();
+        assert!(error.contains("does not lead to a web page"), "{error}");
+
+        let large = vec![b'a'; MAX_PAGE + 1];
+        let (address, _received) =
+            serving("200 OK\r\nContent-Type: text/html", &large, Duration::ZERO).await;
+        let (egress, store, url) = fetching(dir.path(), &address);
+        let error = egress.page(&store, &url, "posting").await.unwrap_err();
+        assert!(error.contains("too large"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_refusal_and_an_older_encoding_are_both_read_correctly() {
+        let dir = tempfile::tempdir().unwrap();
+        let (address, _received) = serving(
+            "403 Forbidden\r\nContent-Type: text/html",
+            b"",
+            Duration::ZERO,
+        )
+        .await;
+        let (egress, store, url) = fetching(dir.path(), &address);
+        let error = egress.page(&store, &url, "posting").await.unwrap_err();
+        assert!(
+            error.contains("not signed in") && error.contains("403"),
+            "{error}"
+        );
+
+        // "Zürich" as a page in Latin-1 sends it.
+        let (address, _received) = serving(
+            "200 OK\r\nContent-Type: text/html; charset=ISO-8859-1",
+            b"Z\xfcrich",
+            Duration::ZERO,
+        )
+        .await;
+        let (egress, store, url) = fetching(dir.path(), &address);
+        let Fetched::Page(page) = egress.page(&store, &url, "posting").await.unwrap() else {
+            panic!("expected a page");
+        };
+        assert_eq!(page.html, "Zürich");
+    }
+
+    #[tokio::test]
+    async fn a_test_for_browsers_is_reported_and_not_attempted() {
+        let dir = tempfile::tempdir().unwrap();
+        let (address, _received) = serving(
+            "202 Accepted\r\nContent-Type: text/html\r\nx-amzn-waf-action: challenge",
+            b"<script src=\"/challenge.js\"></script>",
+            Duration::ZERO,
+        )
+        .await;
+        let (egress, store, url) = fetching(dir.path(), &address);
+        let error = egress.page(&store, &url, "posting").await.unwrap_err();
+        assert_eq!(error, CHALLENGED);
+        assert!(
+            store.recent(1)[0]
+                .outcome
+                .starts_with("This website checks")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_name_that_leads_to_this_computer_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = Url::parse("https://localhost:9/jobs").unwrap();
+        let store = Store::open(dir.path(), false);
+        store
+            .update(|policy| policy.sites.push(policy::site_of(&url)))
+            .unwrap();
+        // The real client this time: the name is looked up, found to be local, and dropped.
+        let error = Egress::new(false)
+            .unwrap()
+            .page(&store, &url, "posting")
+            .await
+            .unwrap_err();
+        assert!(error.contains("local network"), "{error}");
+    }
+
+    #[test]
+    fn page_fetches_are_spaced_out() {
+        let egress = Egress::new(false).unwrap();
+        assert!(egress.pace().is_ok());
+        assert!(egress.pace().is_err());
     }
 }

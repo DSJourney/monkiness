@@ -16,7 +16,7 @@ const application = (id: number, company: string, role: string, location: string
   role,
   location,
   work_mode: 'hybrid',
-  url: null,
+  url: id === 2 ? 'https://www.careers.example.com/jobs/analytics-lead' : null,
   channel: 'linkedin',
   referral: id === 2 ? 'Former colleague in the platform team' : null,
   cover_letter: id % 2,
@@ -154,6 +154,9 @@ const analyses: Stored[] = [
   },
 ]
 
+// Job descriptions by application, so that one fetched or pasted in the preview shows.
+const descriptions = new Map([[1, description]])
+
 const fitChecks = () => analyses.filter((analysis) => analysis.kind === 'fit_llm')
 
 function rows(sql: string, params: unknown[]) {
@@ -173,8 +176,10 @@ function rows(sql: string, params: unknown[]) {
   if (sql.startsWith('SELECT text FROM documents')) return [{ text: cv }]
   if (sql.includes('FROM applications')) return applications
   if (sql.includes('FROM events')) return [...events].reverse()
-  if (sql.includes("kind = 'jd'") && params[0] === 1)
-    return [{ id: 1, text: description, captured_at: new Date().toISOString() }]
+  if (sql.includes("kind = 'jd'") && descriptions.has(Number(params[0])))
+    return [
+      { id: params[0], text: descriptions.get(Number(params[0])), captured_at: new Date().toISOString() },
+    ]
   return []
 }
 
@@ -225,12 +230,24 @@ function grouping(listed: string) {
   return { skills, covered }
 }
 
+// A career page as a site would serve it, with the job data search engines read.
+const careerPage = `<html><head><script type="application/ld+json">${JSON.stringify({
+  '@context': 'https://schema.org',
+  '@type': 'JobPosting',
+  title: 'Analytics Lead',
+  description:
+    '<h2>The role</h2><p>Lead a team of <strong>four analysts</strong> and own reporting for operations.</p><h2>What we are looking for</h2><ul><li>Strong SQL</li><li>Stakeholder communication</li><li>Experience with AWS or GCP</li></ul>',
+})}</script></head><body><main>Loading…</main></body></html>`
+
+const sites = ['careers.example.com']
+
 mockWindows('main')
 mockIPC((command, payload) => {
-  const { sql, params, purpose, body } = (payload ?? {}) as {
+  const { sql, params, purpose, body, site } = (payload ?? {}) as {
     sql?: string
     params?: unknown[]
     purpose?: string
+    site?: string
     body?: { messages: { content: string }[] }
   }
   if (command === 'app_info')
@@ -251,9 +268,15 @@ mockIPC((command, payload) => {
       ),
     )
   }
+  if (command === 'page_fetch')
+    return new Promise((resolve) => setTimeout(() => resolve({ html: careerPage }), 800))
+  if (command === 'page_sites') return [...sites]
+  if (command === 'page_forget') return void sites.splice(sites.indexOf(site ?? ''), 1)
   if (command === 'outbound_log')
-    return [{ at: Math.floor(Date.now() / 1000) - 600, service: 'llm', purpose: 'fit', host: 'api.mistral.ai', bytes_sent: 6200, outcome: 'ok' }]
+    return [{ at: Math.floor(Date.now() / 1000) - 120, service: 'page', purpose: 'posting', host: 'careers.example.com', bytes_sent: 52, outcome: 'ok' }, { at: Math.floor(Date.now() / 1000) - 600, service: 'llm', purpose: 'fit', host: 'api.mistral.ai', bytes_sent: 6200, outcome: 'ok' }]
   if (command === 'db_execute') {
+    if (sql?.includes("INTO documents (kind, application_id, title, text) VALUES ('jd'"))
+      descriptions.set(Number(params?.[0]), String(params?.[2]))
     if (sql?.includes('INTO analyses')) {
       const [application_id, kind] = params as [number | null, string]
       const index = analyses.findIndex(

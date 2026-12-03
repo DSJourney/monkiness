@@ -3,6 +3,8 @@
   import { configureLlm, forgetLlm, llmStatus, type LlmStatus } from '../lib/llm'
   import { getPrices, setPrices } from '../lib/settings'
   import { t } from '../lib/text'
+  import Fold from './Fold.svelte'
+  import Help from './Help.svelte'
 
   const PRESETS = {
     mistral: { address: 'https://api.mistral.ai/v1', model: 'mistral-medium-latest' },
@@ -21,6 +23,8 @@
   let priceOutput = $state<number | null>(null)
   let message = $state('')
   let busy = $state(false)
+  // Opens by itself only when there is something to do: no model has been set up.
+  let open = $state(false)
 
   async function attempt(work: () => Promise<void>) {
     busy = true
@@ -70,88 +74,120 @@
       status = null
     })
 
-  attempt(load)
+  attempt(load).then(() => (open = !status))
 </script>
 
-<section>
-  <h2>{t('llm.heading')}</h2>
-  <p class="secondary">{t('llm.intro')}</p>
-
-  {#if status}
-    <p>{t(status.local ? 'llm.local' : 'llm.hosted', { model: status.model, host: status.host })}</p>
-  {/if}
-
-  <div class="grid">
-    <label class="field">
-      <span>{t('llm.provider')}</span>
-      <select bind:value={provider} onchange={choose}>
-        {#each ['mistral', 'local', 'other'] as const as option (option)}
-          <option value={option}>{t(`llm.provider.${option}`)}</option>
-        {/each}
-      </select>
-    </label>
-    <label class="field">
-      <span>{t('llm.model')}</span>
-      <input bind:value={model} autocapitalize="off" spellcheck="false" />
-    </label>
-    <label class="field wide">
-      <span>{t('llm.address')}</span>
-      <input bind:value={address} autocapitalize="off" spellcheck="false" />
-    </label>
-    {#if provider !== 'local'}
-      <label class="field wide">
-        <span>{t('llm.key')}</span>
-        <input
-          type="password"
-          bind:value={key}
-          placeholder={status?.key_saved ? t('llm.keySaved') : ''}
-          autocomplete="off"
-        />
-        <span>{t('llm.keyHint')}</span>
-      </label>
-    {/if}
-  </div>
-
-  <div class="actions">
-    <button class="primary" disabled={busy || !address.trim() || !model.trim()} onclick={save}>
-      {t('llm.save')}
-    </button>
+<Fold
+  title={t('llm.heading')}
+  state={status ? `${status.model} · ${status.host}` : t('llm.none')}
+  {open}
+>
+  <div class="part">
+    <p class="secondary">{t('llm.intro')}</p>
     {#if status}
-      <button class="quiet danger" disabled={busy} onclick={remove}>{t('llm.remove')}</button>
+      <p>
+        {t(status.local ? 'llm.local' : 'llm.hosted', { model: status.model, host: status.host })}
+      </p>
     {/if}
   </div>
-  {#if provider !== 'local'}
-    <p class="small">{t('llm.dataHint')}</p>
-  {/if}
+
+  <div class="part">
+    <h3>{t('llm.connection')}</h3>
+    <div class="grid">
+      <div class="field">
+        <span class="caption">
+          <label for="llm-provider">{t('llm.provider')}</label>
+          <Help text={t('help.provider')} />
+        </span>
+        <select id="llm-provider" bind:value={provider} onchange={choose}>
+          {#each ['mistral', 'local', 'other'] as const as option (option)}
+            <option value={option}>{t(`llm.provider.${option}`)}</option>
+          {/each}
+        </select>
+      </div>
+      <div class="field">
+        <span class="caption">
+          <label for="llm-model">{t('llm.model')}</label>
+          <Help text={t('help.model')} />
+        </span>
+        <input id="llm-model" bind:value={model} autocapitalize="off" spellcheck="false" />
+      </div>
+      <div class="field wide">
+        <span class="caption">
+          <label for="llm-address">{t('llm.address')}</label>
+          <Help text={t('help.address')} />
+        </span>
+        <input id="llm-address" bind:value={address} autocapitalize="off" spellcheck="false" />
+      </div>
+      {#if provider !== 'local'}
+        <div class="field wide">
+          <span class="caption">
+            <label for="llm-key">{t('llm.key')}</label>
+            <Help text={t('help.key')} />
+          </span>
+          <input
+            id="llm-key"
+            type="password"
+            bind:value={key}
+            placeholder={status?.key_saved ? t('llm.keySaved') : ''}
+            autocomplete="off"
+          />
+          <span>{t('llm.keyHint')}</span>
+        </div>
+      {/if}
+    </div>
+    <div class="actions">
+      <button class="primary" disabled={busy || !address.trim() || !model.trim()} onclick={save}>
+        {t('llm.save')}
+      </button>
+      {#if status}
+        <button class="quiet danger" disabled={busy} onclick={remove}>{t('llm.remove')}</button>
+      {/if}
+    </div>
+    <p class="small">{t('llm.saveHint')}</p>
+    {#if provider !== 'local'}
+      <p class="small">{t('llm.dataHint')}</p>
+    {/if}
+  </div>
 
   {#if status && !status.local}
-    <div class="grid">
-      <label class="field">
-        <span>{t('llm.priceInput')}</span>
-        <input type="number" min="0" step="any" bind:value={priceInput} onchange={savePrices} />
-      </label>
-      <label class="field">
-        <span>{t('llm.priceOutput')}</span>
-        <input type="number" min="0" step="any" bind:value={priceOutput} onchange={savePrices} />
-      </label>
+    <div class="part">
+      <h3 class="caption">{t('llm.cost')} <Help text={t('help.tokens')} /></h3>
+      <p class="secondary">{t('llm.priceHint', { model: status.model })}</p>
+      <div class="grid">
+        <label class="field">
+          <span>{t('llm.priceInput')}</span>
+          <input type="number" min="0" step="any" bind:value={priceInput} onchange={savePrices} />
+        </label>
+        <label class="field">
+          <span>{t('llm.priceOutput')}</span>
+          <input type="number" min="0" step="any" bind:value={priceOutput} onchange={savePrices} />
+        </label>
+      </div>
     </div>
-    <p class="small">{t('llm.priceHint', { model: status.model })}</p>
   {/if}
-  <p class="secondary selectable" role="status">{message}</p>
-</section>
+  {#if message}
+    <p class="secondary selectable" role="status">{message}</p>
+  {/if}
+</Fold>
 
 <style>
-  section {
+  .part {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
+  }
+
+  h3 {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 500;
   }
 
   .grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: var(--space-3);
-    margin-top: var(--space-2);
   }
 
   .wide {

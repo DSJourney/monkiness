@@ -91,6 +91,15 @@ const en = {
 
   'jd.title': 'Job description',
   'jd.pasteHere': 'Paste the posting here',
+  'jd.fetch': 'Fetch from the link',
+  'jd.fetching': 'Fetching…',
+  'jd.fetchHint':
+    'Reads the posting from {site}. You are asked before the app contacts a website for the first time',
+  'jd.fetchNeedsLink': 'Or fill in the link of the posting above, to fetch it from its page',
+  'jd.fetchEmpty':
+    'The page held no posting the app could read. Some sites draw their pages with scripts or ask visitors to sign in. Open the posting in your browser, copy it, and paste it here',
+  'jd.fetchedPage':
+    'Read from the whole page, so it may include menus or other postings. Remove what does not belong, then choose Done',
   'jd.showAll': 'Show all',
   'jd.edit': 'Edit',
   'jd.done': 'Done',
@@ -216,8 +225,12 @@ const en = {
     'Sorted into skills by a language model, counted by the app. It only knows the applications that have had a fit check, and it inherits their mistakes',
 
   'llm.heading': 'Language model',
+  'llm.none': 'Not set up',
   'llm.intro':
-    'Optional. It is used only when you run a fit check or another analysis yourself; nothing is sent until you do',
+    'Optional. A language model reads a job description beside your résumé for the fit check and the skills view. It is used only when you start one of those yourself; nothing is sent until you do',
+  'llm.connection': 'Connection',
+  'llm.saveHint': 'Saving asks you to confirm, in a system dialog, the host your data will go to',
+  'llm.cost': 'Cost estimate',
   'llm.provider': 'Provider',
   'llm.provider.mistral': 'Mistral',
   'llm.provider.local': 'On this computer (Ollama)',
@@ -231,14 +244,16 @@ const en = {
   'llm.remove': 'Remove',
   'llm.hosted': 'Using {model} at {host}. What you analyse leaves this computer',
   'llm.local': 'Using {model} on this computer. Nothing you analyse leaves it',
-  'llm.priceInput': 'Price per million tokens read (US$)',
-  'llm.priceOutput': 'Price per million tokens written (US$)',
+  'llm.priceInput': 'Per million tokens read (US$)',
+  'llm.priceOutput': 'Per million tokens written (US$)',
   'llm.priceHint':
-    'Optional. Copy both from the pricing page of your provider for {model}. They are only used to estimate what each check cost',
+    'Optional. Copy both prices from the pricing page of your provider for {model}. They are only used to show, after each analysis, about what it cost. The bill of your provider is what counts',
   'llm.dataHint':
     'Check the data-use setting in your provider account. Some plans use what you send to train models unless you opt out',
 
   'log.heading': 'Outbound activity',
+  'log.state': '{n} requests',
+  'log.none': 'Nothing sent',
   'log.intro': 'Every request this app has sent, newest first',
   'log.empty': 'Nothing has been sent from this computer',
   'log.when': 'When',
@@ -248,6 +263,14 @@ const en = {
   'log.outcome': 'Result',
   'purpose.fit': 'Fit check',
   'purpose.skills': 'Skills',
+  'purpose.posting': 'Job posting',
+
+  'sites.heading': 'Websites',
+  'sites.state': '{n} allowed',
+  'sites.none': 'None allowed',
+  'sites.intro':
+    'The websites you have allowed the app to fetch job postings from. It asks before the first page from each',
+  'sites.remove': 'Remove',
 
   'action.add': 'Add',
   'action.cancel': 'Cancel',
@@ -262,15 +285,42 @@ const en = {
   'confirm.llm': 'The language model setting and its saved key will be removed.',
   'confirm.permanent': 'This cannot be undone.',
 
+  'settings.intro':
+    'Everything here stays on this computer. The two sections that can reach the network, the language model and websites, do so only for hosts you have allowed',
+  'settings.general': 'General',
+  'settings.quietState': 'quiet after {n} days',
   'settings.appearance': 'Appearance',
   'theme.system': 'Match the system',
   'theme.light': 'Light',
   'theme.dark': 'Dark',
-  'settings.ignoredTerms': 'Terms ignored in résumé matches: {n}',
+  'settings.match': 'Résumé match',
+  'settings.ignoredState': '{n} terms ignored',
+  'settings.ignoredTerms':
+    'Terms you asked the offline résumé match to leave out, because they are not real requirements',
   'settings.clearIgnored': 'Stop ignoring them',
-  'settings.quietDays': 'Days of silence before an application counts as quiet',
+  'settings.quietDays': 'Days without news before an application counts as quiet',
+
+  'help.quiet':
+    'When nothing has happened on an application for this many days, its status becomes "No reply" or "Went quiet", so you can see which ones to chase or close',
+  'help.provider':
+    'Who runs the model. A hosted provider such as Mistral receives what you analyse and bills you for it. "On this computer" is a model you run yourself, for example with Ollama: slower and free, and nothing leaves your machine',
+  'help.model':
+    'The name of the model exactly as the provider writes it, for example mistral-medium-latest. Larger models judge better and cost more',
+  'help.address':
+    'Where requests are sent: the root of an API that speaks the OpenAI chat format. It is filled in for the listed providers, and must start with https:// unless the model runs on this computer',
+  'help.key':
+    'A secret that identifies your account to the provider, so that it can bill what you use. You create it in the console of the provider. It is kept in the system keychain and sent only to the address above',
+  'help.tokens':
+    'Models measure text in tokens, each about three quarters of a word. Providers charge one price for tokens read, which is what you send, and a higher one for tokens written, which is the answer',
+  'help.log':
+    'A record the app keeps of every network request it makes: when, to which host, what for and how much was sent. It is written outside the database, so nothing in the interface can change it',
+  'help.sites':
+    'Fetching a posting means asking its website for the page. The site sees the address of the page and your IP address, as it would if you opened it in a browser. No cookies or sign-in are used',
+  'help.data':
+    'Export writes one file holding everything: applications, events, job descriptions, résumés and settings. The API key is not in it. Import replaces what is here with such a file, after keeping a backup',
 
   'data.heading': 'Your data',
+  'data.state': 'One file on this computer',
   'data.location': 'Everything is stored in one file on this computer',
   'data.export': 'Export…',
   'data.import': 'Import…',

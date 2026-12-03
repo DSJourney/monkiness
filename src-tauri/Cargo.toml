@@ -21,7 +21,9 @@ rusqlite = { version = "0.43.0", features = ["bundled"] }
 # Portal backend avoids a Linux-only gtk version clash with tauri; macOS and Windows are unaffected.
 tauri-plugin-dialog = { version = "2.8.4", default-features = false, features = ["xdg-portal"] }
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json", "gzip", "charset", "http2"] }
-tokio = { version = "1.54.1", features = ["sync", "macros", "time"] }
+tokio = { version = "1.54.1", features = ["sync", "macros", "time", "net"] }
+# Already part of reqwest; named here to read pages that are not in UTF-8.
+encoding_rs = "0.8.44"
 keyring = "4.2.0"
 url = "2.5.9"
 

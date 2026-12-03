@@ -229,6 +229,13 @@ button.danger {
   color: var(--text-2);
 }
 
+/* A label, heading or sentence with a help mark beside it. */
+.caption {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
 .field input,
 .field select,
 .field textarea {

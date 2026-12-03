@@ -1,6 +1,7 @@
 <script lang="ts">
   import { getJobDescription, saveJobDescription, type JobDescription } from '../lib/documents'
   import { formatting, shortcutHint } from '../lib/formatting'
+  import { fetchPage, readPosting } from '../lib/posting'
   import { htmlToMarked } from '../lib/richtext'
   import { formatMoment, t } from '../lib/text'
   import RichText from './RichText.svelte'
@@ -8,11 +9,14 @@
   let {
     applicationId,
     title,
+    url,
     onloaded,
     onchange,
   }: {
     applicationId: number
     title: string
+    /** The link of the posting, which the description can be fetched from. */
+    url: string | null
     /** Told the saved text whenever it is read or changed; null when there is none. */
     onloaded: (text: string | null) => void
     /** Called after the text has been saved. */
@@ -25,7 +29,20 @@
   let draft = $state('')
   let editing = $state(false)
   let error = $state('')
+  let fetching = $state(false)
+  // Said beside a fetched text that needs a look before it is trusted.
+  let note = $state('')
   let dialog: HTMLDialogElement
+
+  // The website the link leads to, as the app will name it when asking; none for a link
+  // that is not a web address.
+  const site = $derived.by(() => {
+    try {
+      return new URL(url ?? '').hostname.replace(/^www\./, '')
+    } catch {
+      return ''
+    }
+  })
 
   async function attempt(work: () => Promise<void>) {
     try {
@@ -48,6 +65,36 @@
       await load()
       onchange()
     })
+
+  /**
+   * Fetches the posting from its link. The app shell asks before it contacts a website for
+   * the first time. What comes back is saved; text taken from the whole page, which may
+   * hold more than the posting, is opened for the user to trim.
+   */
+  async function fetchFromLink() {
+    fetching = true
+    error = ''
+    try {
+      const html = await fetchPage(url!)
+      if (html === null) return // the user did not allow the website
+      const posting = readPosting(html)
+      if (!posting) {
+        error = t('jd.fetchEmpty')
+        return
+      }
+      await saveJobDescription(applicationId, title, posting.description)
+      await load()
+      onchange()
+      if (posting.source === 'page') {
+        note = t('jd.fetchedPage')
+        open(true)
+      }
+    } catch (cause) {
+      error = String(cause)
+    } finally {
+      fetching = false
+    }
+  }
 
   /** Puts clipboard content into the box, keeping a web page's headings, lists and bold. */
   function paste(event: ClipboardEvent & Area) {
@@ -77,6 +124,7 @@
   async function finish() {
     if (!editing) return
     editing = false
+    note = ''
     await save()
     if (!saved) dialog.close()
   }
@@ -106,6 +154,16 @@
       }}
       onchange={save}
     ></textarea>
+    <div class="actions">
+      {#if site}
+        <button disabled={fetching} onclick={fetchFromLink}>
+          {t(fetching ? 'jd.fetching' : 'jd.fetch')}
+        </button>
+        <span class="small">{t('jd.fetchHint', { site })}</span>
+      {:else}
+        <span class="small">{t('jd.fetchNeedsLink')}</span>
+      {/if}
+    </div>
   {/if}
   <p class="small selectable" role="alert">{error}</p>
 </section>
@@ -121,6 +179,9 @@
     {/if}
   </header>
   {#if editing}
+    {#if note}
+      <p class="small flag">{note}</p>
+    {/if}
     <textarea use:formatting aria-label={t('jd.title')} bind:value={draft} onpaste={paste}
     ></textarea>
     <p class="small">{t('jd.formatHint')}<br />{shortcutHint()}</p>
@@ -163,8 +224,13 @@
     gap: var(--space-2);
   }
 
-  .actions .small {
+  /* The date of a saved description sits at the far end of its row. */
+  .actions button + button + .small {
     margin-left: auto;
+  }
+
+  .flag {
+    color: var(--caution);
   }
 
   dialog {

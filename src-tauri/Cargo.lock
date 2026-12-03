@@ -2339,6 +2339,7 @@ dependencies = [
 name = "monkiness"
 version = "0.1.0"
 dependencies = [
+ "encoding_rs",
  "keyring",
  "reqwest",
  "rusqlite",
