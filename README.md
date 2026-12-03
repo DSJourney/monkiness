@@ -108,6 +108,14 @@ npm run tauri dev      # run the app with live reload
 npm run tauri build    # produce Monkiness.app and a .dmg
 ```
 
+To open the apps from Spotlight or the Finder instead of the build folder, install them:
+
+```bash
+npm run apps
+```
+
+This builds both and copies them into `/Applications` as **Monkiness** (the real app) and **Monkiness Dev** (the development build, which keeps its own sample data). Run it again after a change, with both apps closed.
+
 To look at the interface in a browser with canned data and no desktop shell, run `npm run dev` and open `http://localhost:1420/preview.html`. Nothing is saved there.
 
 Checks, the same ones CI runs:

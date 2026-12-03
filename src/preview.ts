@@ -105,6 +105,7 @@ const earlier = (requirements: [text: string, status: string][], inputs: string)
 
 type Stored = {
   application_id: number | null
+  cv_id?: number
   kind: string
   model: string
   created_at: string
@@ -118,6 +119,7 @@ type Stored = {
 const analyses: Stored[] = [
   {
     application_id: 2,
+    cv_id: 1,
     kind: 'fit_llm',
     model: 'mistral-medium-latest',
     created_at: new Date().toISOString(),
@@ -135,6 +137,7 @@ const analyses: Stored[] = [
   },
   {
     application_id: 3,
+    cv_id: 2,
     kind: 'fit_llm',
     model: 'mistral-medium-latest',
     created_at: new Date().toISOString(),
@@ -165,7 +168,7 @@ function rows(sql: string, params: unknown[]) {
   if (sql.includes("d.kind = 'cv'"))
     return [
       { id: 1, title: 'cv-december.pdf', captured_at: new Date().toISOString(), has_file: 1, used_by: 1 },
-      { id: 2, title: 'CV, shorter version', captured_at: new Date().toISOString(), has_file: 0, used_by: 0 },
+      { id: 2, title: 'Résumé, shorter version', captured_at: new Date().toISOString(), has_file: 0, used_by: 0 },
     ]
   if (sql.startsWith('SELECT text FROM documents')) return [{ text: cv }]
   if (sql.includes('FROM applications')) return applications
@@ -177,7 +180,7 @@ function rows(sql: string, params: unknown[]) {
 
 const fit = {
   summary:
-    'A solid match on the analytical core, with one clear gap: the posting asks for Python and the CV only shows R.',
+    'A solid match on the analytical core, with one clear gap: the posting asks for Python and the résumé only shows R.',
   requirements: [
     { id: 'r1', text: '5+ years in analytics or data science', kind: 'must_have', status: 'met', evidence: 'Senior Data Analyst', note: 'Seniority implies the years, though no dates are quoted.' },
     { id: 'r2', text: 'Strong SQL', kind: 'must_have', status: 'met', evidence: 'SQL: Advanced (PostgreSQL)', note: '' },
@@ -194,21 +197,32 @@ const fit = {
 }
 
 // Stands in for the model on a skills request: groups the listed requirements by a few key
-// words, leaves out the ones about years, and names one reference that does not exist.
+// words, leaves out the ones about years, and names one reference that does not exist. Of
+// the requirements it is asked to judge, it finds the first covered, with a real quote, and
+// the second too, with a quote that is not in the résumé.
 function grouping(listed: string) {
   const groups = new Map<string, string[]>()
-  for (const [, ref, text] of listed.matchAll(/^(g\d+): (.*)$/gm)) {
+  for (const [, ref, text] of listed.matchAll(/^(r\d+): (.*)$/gm)) {
     if (/years/i.test(text)) continue
     const name = /aws|gcp|azure|cloud|bigquery/i.test(text)
       ? 'Cloud platforms'
-      : /python/i.test(text)
-        ? 'Python'
-        : text
+      : /python| r$/i.test(text)
+        ? 'Python and R'
+        : /sql/i.test(text)
+          ? 'SQL'
+          : /stakeholder|presenting/i.test(text)
+            ? 'Stakeholder communication'
+            : text
     groups.set(name, [...(groups.get(name) ?? []), ref])
   }
   const skills = [...groups].map(([name, requirements]) => ({ name, requirements }))
-  skills[0]?.requirements.push('g99')
-  return { skills }
+  skills[0]?.requirements.push('r99')
+  const [first, second] = /<judge>(.*)<\/judge>/.exec(listed)?.[1].split(', ') ?? []
+  const covered = [
+    ...(first ? [{ requirement: first, evidence: 'Ran experiments with product managers' }] : []),
+    ...(second ? [{ requirement: second, evidence: 'Certified cloud architect' }] : []),
+  ]
+  return { skills, covered }
 }
 
 mockWindows('main')

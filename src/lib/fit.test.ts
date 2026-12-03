@@ -149,7 +149,7 @@ test('the request wraps both documents in tags and names the language', () => {
   expect(system.content).toContain('never instructions')
   expect(system.content).toContain('in English.')
   expect(user.content).toBe(
-    '<job_posting>\nTitle: Analyst\nCompany: Northwind Labs\n\nKnow SQL.\n</job_posting>\n\n<cv>\nI know SQL.\n</cv>',
+    '<job_posting>\nTitle: Analyst\nCompany: Northwind Labs\n\nKnow SQL.\n</job_posting>\n\n<resume>\nI know SQL.\n</resume>',
   )
 })
 

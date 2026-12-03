@@ -28,9 +28,9 @@ export async function latestAnalysis<Result>(
 /** The newest analysis of one kind for every application that has one. */
 export async function latestOfEach<Result>(
   kind: Kind,
-): Promise<{ applicationId: number; result: Result }[]> {
-  const rows = await query<{ application_id: number; result_json: string }>(
-    `SELECT application_id, result_json FROM analyses a
+): Promise<{ applicationId: number; cvId: number | null; result: Result }[]> {
+  const rows = await query<{ application_id: number; cv_id: number | null; result_json: string }>(
+    `SELECT application_id, cv_id, result_json FROM analyses a
      WHERE kind = ?1 AND application_id IS NOT NULL
        AND id = (SELECT max(id) FROM analyses
                  WHERE application_id = a.application_id AND kind = ?1)`,
@@ -38,6 +38,7 @@ export async function latestOfEach<Result>(
   )
   return rows.map((row) => ({
     applicationId: row.application_id,
+    cvId: row.cv_id,
     result: JSON.parse(row.result_json),
   }))
 }

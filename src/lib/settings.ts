@@ -37,6 +37,21 @@ export async function getIgnoredTerms(): Promise<Set<string>> {
 export const setIgnoredTerms = (terms: ReadonlySet<string>) =>
   setSetting('ignored_terms', JSON.stringify([...terms].sort()))
 
+/** Applications the user has left out of the skills comparison, by id. */
+export async function getSkillsExcluded(): Promise<Set<number>> {
+  return new Set(JSON.parse((await getSetting('skills_excluded')) ?? '[]') as number[])
+}
+
+export const setSkillsExcluded = (applicationIds: number[]) =>
+  setSetting('skills_excluded', JSON.stringify(applicationIds))
+
+/** The résumé the skills comparison was last made against, by id. */
+export async function getSkillsCv(): Promise<number | null> {
+  return JSON.parse((await getSetting('skills_cv')) ?? 'null') as number | null
+}
+
+export const setSkillsCv = (cvId: number) => setSetting('skills_cv', JSON.stringify(cvId))
+
 /** The prices entered for this model; null until both are filled in, or for any other model. */
 export async function getPrices(model: string): Promise<Prices | null> {
   const prices = JSON.parse((await getSetting('llm_prices')) ?? 'null') as Prices | null
