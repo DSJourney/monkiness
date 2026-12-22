@@ -1,9 +1,12 @@
 <script lang="ts">
   import { getJobDescription, saveJobDescription, type JobDescription } from '../lib/documents'
+  import type { Analysis } from '../lib/analyses'
   import { formatting, shortcutHint } from '../lib/formatting'
-  import { fetchPage, readPosting } from '../lib/posting'
+  import { llmStatus, type LlmStatus, type Usage } from '../lib/llm'
+  import { fetchPage, readPosting, siteOf, trimWithModel } from '../lib/posting'
   import { htmlToMarked } from '../lib/richtext'
   import { formatMoment, t } from '../lib/text'
+  import AnalysisMeta from './AnalysisMeta.svelte'
   import RichText from './RichText.svelte'
 
   let {
@@ -33,16 +36,13 @@
   // Said beside a fetched text that needs a look before it is trusted.
   let note = $state('')
   let dialog: HTMLDialogElement
+  let model = $state<LlmStatus | null>(null)
+  // The text of a whole fetched page, kept while it is being trimmed so that a cut made by
+  // the model can be taken back; and that model request, for the line that says its cost.
+  let wholePage = $state('')
+  let asked = $state<Analysis<{ usage?: Usage }> | null>(null)
 
-  // The website the link leads to, as the app will name it when asking; none for a link
-  // that is not a web address.
-  const site = $derived.by(() => {
-    try {
-      return new URL(url ?? '').hostname.replace(/^www\./, '')
-    } catch {
-      return ''
-    }
-  })
+  const site = $derived(siteOf(url))
 
   async function attempt(work: () => Promise<void>) {
     try {
@@ -87,7 +87,31 @@
       onchange()
       if (posting.source === 'page') {
         note = t('jd.fetchedPage')
+        wholePage = posting.description
+        asked = null
+        model = await llmStatus()
         open(true)
+      }
+    } catch (cause) {
+      error = String(cause)
+    } finally {
+      fetching = false
+    }
+  }
+
+  /** Has the model point out the posting in the page text, and cuts the text there. */
+  async function trim() {
+    fetching = true
+    error = ''
+    try {
+      const read = await trimWithModel(model!, wholePage)
+      if (!read) return
+      draft = read.posting.description
+      note = t('jd.trimmed')
+      asked = {
+        model: model!.model,
+        created_at: new Date().toISOString(),
+        result: { usage: read.usage },
       }
     } catch (cause) {
       error = String(cause)
@@ -125,6 +149,7 @@
     if (!editing) return
     editing = false
     note = ''
+    wholePage = ''
     await save()
     if (!saved) dialog.close()
   }
@@ -180,7 +205,20 @@
   </header>
   {#if editing}
     {#if note}
-      <p class="small flag">{note}</p>
+      <div class="note">
+        <p class="small flag">{note}</p>
+        {#if wholePage && model && !asked}
+          <button disabled={fetching} onclick={trim}>{t('jd.trim')}</button>
+        {:else if wholePage && asked}
+          <button class="quiet" onclick={() => (draft = wholePage)}>{t('jd.wholePage')}</button>
+        {/if}
+      </div>
+      <div class="under">
+        {#if asked}
+          <AnalysisMeta analysis={asked} />
+        {/if}
+        <p class="small selectable" role="alert">{error}</p>
+      </div>
     {/if}
     <textarea use:formatting aria-label={t('jd.title')} bind:value={draft} onpaste={paste}
     ></textarea>
@@ -231,6 +269,25 @@
 
   .flag {
     color: var(--caution);
+  }
+
+  .note {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-5) 0;
+  }
+
+  .note p {
+    flex: 1;
+  }
+
+  .under {
+    padding: var(--space-1) var(--space-5) 0;
+  }
+
+  .note button {
+    flex: none;
   }
 
   dialog {

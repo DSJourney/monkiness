@@ -1,36 +1,138 @@
 <script lang="ts">
-  import { createApplication } from '../lib/applications'
+  import type { Analysis } from '../lib/analyses'
+  import { createApplication, updateApplication } from '../lib/applications'
+  import { saveJobDescription } from '../lib/documents'
+  import { llmStatus, type LlmStatus, type Usage } from '../lib/llm'
+  import { fetchPage, readPosting, siteOf, trimWithModel, type Posting } from '../lib/posting'
   import { todayIso } from '../lib/status'
-  import { t } from '../lib/text'
+  import { formatNumber, t } from '../lib/text'
+  import AnalysisMeta from './AnalysisMeta.svelte'
 
   let { oncreated, oncancel }: { oncreated: (id: number) => void; oncancel: () => void } = $props()
 
+  let link = $state('')
   let company = $state('')
   let role = $state('')
+  let location = $state('')
   let appliedOn = $state(todayIso())
   let error = $state('')
+  // What a fetch of the link brought back; its description is saved with the application.
+  let posting = $state<Posting | null>(null)
+  let busy = $state(false)
+  let model = $state<LlmStatus | null>(null)
+  // The model request made to read a page without job data, for the line that says its cost.
+  let asked = $state<Analysis<{ usage?: Usage }> | null>(null)
 
-  async function submit(event: SubmitEvent) {
-    event.preventDefault()
+  const site = $derived(siteOf(link))
+
+  /** Fills the fields with what was read, leaving alone whatever it does not say. */
+  function fill(read: Posting) {
+    posting = read
+    role = read.title || role
+    company = read.company || company
+    location = read.location || location
+  }
+
+  async function attempt(work: () => Promise<void>) {
+    busy = true
+    error = ''
     try {
-      oncreated(await createApplication(company.trim(), role.trim(), appliedOn || null))
+      await work()
     } catch (cause) {
       error = String(cause)
+    } finally {
+      busy = false
     }
   }
+
+  /** Fetches the page behind the link. The app shell asks before contacting a new website. */
+  const fetchLink = () =>
+    attempt(async () => {
+      asked = null
+      const html = await fetchPage(link.trim())
+      if (html === null) return // the user did not allow the website
+      const read = readPosting(html)
+      if (read) fill(read)
+      else error = t('jd.fetchEmpty')
+    })
+
+  /** Has the model find the posting in a page that came without job data. */
+  const readWithModel = () =>
+    attempt(async () => {
+      const read = await trimWithModel(model!, posting!.description)
+      if (!read) return
+      fill(read.posting)
+      asked = {
+        model: model!.model,
+        created_at: new Date().toISOString(),
+        result: { usage: read.usage },
+      }
+    })
+
+  function submit(event: SubmitEvent) {
+    event.preventDefault()
+    attempt(async () => {
+      const id = await createApplication(company.trim(), role.trim(), appliedOn || null)
+      if (link.trim()) await updateApplication(id, 'url', link.trim())
+      if (location.trim()) await updateApplication(id, 'location', location.trim())
+      if (posting)
+        await saveJobDescription(id, `${role.trim()} · ${company.trim()}`, posting.description)
+      oncreated(id)
+    })
+  }
+
+  llmStatus()
+    .then((status) => (model = status))
+    .catch((cause) => (error = String(cause)))
 </script>
 
 <aside>
   <form onsubmit={submit}>
     <h2>{t('new.title')}</h2>
+    <div class="field">
+      <label for="new-link">{t('new.link')}</label>
+      <div class="row">
+        <!-- svelte-ignore a11y_autofocus -->
+        <input id="new-link" type="url" bind:value={link} placeholder="https://" autofocus />
+        <button type="button" disabled={!site || busy} onclick={fetchLink}>
+          {t('new.fetch')}
+        </button>
+      </div>
+      <span>{t('new.linkHint')}</span>
+    </div>
+    {#if posting}
+      <div class="found">
+        <p class="small">
+          {t(
+            posting.source === 'data'
+              ? 'new.fetchedData'
+              : asked
+                ? 'new.trimmed'
+                : 'new.fetchedPage',
+            { n: formatNumber(posting.description.length) },
+          )}
+        </p>
+        {#if posting.source === 'page' && model && !asked}
+          <button type="button" disabled={busy} onclick={readWithModel}>
+            {t('new.readWithModel')}
+          </button>
+        {/if}
+        {#if asked}
+          <AnalysisMeta analysis={asked} />
+        {/if}
+      </div>
+    {/if}
     <label class="field">
       <span>{t('field.company')}</span>
-      <!-- svelte-ignore a11y_autofocus -->
-      <input bind:value={company} required autofocus />
+      <input bind:value={company} required />
     </label>
     <label class="field">
       <span>{t('field.role')}</span>
       <input bind:value={role} required />
+    </label>
+    <label class="field">
+      <span>{t('field.location')}</span>
+      <input bind:value={location} />
     </label>
     <label class="field">
       <span>{t('field.appliedOn')}</span>
@@ -38,7 +140,9 @@
       <span>{t('new.appliedHint')}</span>
     </label>
     <div class="actions">
-      <button class="primary" disabled={!company.trim() || !role.trim()}>{t('action.add')}</button>
+      <button class="primary" disabled={busy || !company.trim() || !role.trim()}>
+        {t('action.add')}
+      </button>
       <button type="button" class="quiet" onclick={oncancel}>{t('action.cancel')}</button>
     </div>
     <p class="small selectable" role="alert">{error}</p>
@@ -61,8 +165,27 @@
     gap: var(--space-4);
   }
 
+  .field label {
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--text-2);
+  }
+
+  .row,
   .actions {
     display: flex;
+    gap: var(--space-2);
+  }
+
+  .row input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .found {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
     gap: var(--space-2);
   }
 </style>

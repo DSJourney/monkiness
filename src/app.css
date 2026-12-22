@@ -292,6 +292,25 @@ button.danger {
   color: var(--text-2);
 }
 
+/* The same dot for how a requirement did in a fit check. */
+
+.status[data-fit='met']::before {
+  background: var(--positive);
+}
+
+.status[data-fit='partial']::before {
+  background: var(--caution);
+}
+
+.status[data-fit='missing']::before {
+  background: var(--negative);
+}
+
+.status[data-fit='unclear']::before {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--text-3);
+}
+
 /* Sheet: a large dialog with a header bar and a scrolling body */
 
 dialog.sheet {

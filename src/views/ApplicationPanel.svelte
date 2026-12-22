@@ -11,6 +11,7 @@
     type Tracked,
   } from '../lib/applications'
   import { confirmDelete } from '../lib/confirm.svelte'
+  import { practise } from '../lib/nav.svelte'
   import { EVENT_TYPES, todayIso, type EventType } from '../lib/status'
   import { formatDate, t } from '../lib/text'
   import { toneOf } from '../lib/tracker'
@@ -252,6 +253,16 @@
       {onchange}
     />
   {/key}
+
+  <section>
+    <h2>{t('interview.title')}</h2>
+    {#if application.fit !== null}
+      <p class="secondary">{t('interview.panelIntro')}</p>
+      <div><button onclick={() => practise(application.id)}>{t('interview.open')}</button></div>
+    {:else}
+      <p class="small">{t('interview.needsCheck')}</p>
+    {/if}
+  </section>
 
   <footer>
     <button class="quiet danger" onclick={remove}>{t('action.deleteApplication')}</button>

@@ -1,17 +1,24 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core'
   import logo from '../src-tauri/app-icon.svg'
+  import { nav, VIEWS } from './lib/nav.svelte'
   import { t } from './lib/text'
   import ConfirmDialog from './views/ConfirmDialog.svelte'
   import Cvs from './views/Cvs.svelte'
+  import Interviews from './views/Interviews.svelte'
   import SendDialog from './views/SendDialog.svelte'
   import Settings from './views/Settings.svelte'
   import Skills from './views/Skills.svelte'
   import Tracker from './views/Tracker.svelte'
 
-  const views = { tracker: Tracker, cvs: Cvs, skills: Skills, settings: Settings }
-  let current = $state<keyof typeof views>('tracker')
-  const View = $derived(views[current])
+  const views = {
+    tracker: Tracker,
+    cvs: Cvs,
+    skills: Skills,
+    interviews: Interviews,
+    settings: Settings,
+  }
+  const View = $derived(views[nav.view])
 
   let development = $state(false)
   invoke<{ development: boolean }>('app_info').then((info) => (development = info.development))
@@ -23,11 +30,11 @@
       <img src={logo} alt="" width="24" height="24" />
       {t('app.name')}
     </div>
-    {#each ['tracker', 'cvs', 'skills', 'settings'] as const as view (view)}
+    {#each VIEWS as view (view)}
       <button
         class="quiet"
-        aria-current={current === view ? 'page' : undefined}
-        onclick={() => (current = view)}
+        aria-current={nav.view === view ? 'page' : undefined}
+        onclick={() => (nav.view = view)}
       >
         {t(`nav.${view}`)}
       </button>

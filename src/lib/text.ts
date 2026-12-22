@@ -8,6 +8,7 @@ const en = {
   'nav.tracker': 'Applications',
   'nav.cvs': 'Résumé',
   'nav.skills': 'Skills',
+  'nav.interviews': 'Mock interviews',
   'nav.settings': 'Settings',
 
   'tracker.count': '{shown} of {total}',
@@ -33,6 +34,17 @@ const en = {
   'col.referral': 'Referral',
 
   'new.title': 'New application',
+  'new.link': 'Link to the posting',
+  'new.fetch': 'Fetch',
+  'new.linkHint':
+    'Optional. Fetch reads the page into the fields below. You are asked before the app contacts a website for the first time',
+  'new.fetchedData':
+    'Filled in from the job data on the page. Its description, {n} characters, is saved with the application',
+  'new.fetchedPage':
+    'The page publishes no job data, so its whole text was read: {n} characters, saved as the description for you to trim',
+  'new.trimmed':
+    'The language model found where the posting starts and ends: {n} characters, saved as the description. Check the fields below',
+  'new.readWithModel': 'Find the posting with the language model',
   'new.appliedHint': 'Leave the date empty to save the role for later',
 
   'field.company': 'Company',
@@ -98,6 +110,10 @@ const en = {
   'jd.fetchNeedsLink': 'Or fill in the link of the posting above, to fetch it from its page',
   'jd.fetchEmpty':
     'The page held no posting the app could read. Some sites draw their pages with scripts or ask visitors to sign in. Open the posting in your browser, copy it, and paste it here',
+  'jd.trim': 'Trim with the language model',
+  'jd.trimmed':
+    'Cut where the language model found the posting to start and end. Not a word is changed. Check both ends, then choose Done',
+  'jd.wholePage': 'Whole page again',
   'jd.fetchedPage':
     'Read from the whole page, so it may include menus or other postings. Remove what does not belong, then choose Done',
   'jd.showAll': 'Show all',
@@ -191,6 +207,68 @@ const en = {
   'fit.caveat':
     'Written by a language model. Check it against the posting and your résumé. Scores from different models cannot be compared',
 
+  'interview.title': 'Mock interview',
+  'interview.heading': 'Mock interviews',
+  'interview.intro':
+    'Practise the requirements of a posting with questions written for them, and come back to the interviews you have done. Closed questions are scored by the app; a language model comments on open answers',
+  'interview.panelIntro': 'Practise the requirements of this posting with questions written for them',
+  'interview.needsCheck': 'Run a fit check first. It lists the requirements you can practise',
+  'interview.noChecks':
+    'Run a fit check on an application first. It lists the requirements you can practise',
+  'interview.new': 'New mock interview',
+  'interview.application': 'Application',
+  'interview.chooseApplication': 'Choose an application',
+  'interview.onlyChecked':
+    'Only applications with a fit check are listed: the questions are written for the requirements it found',
+  'interview.notes': 'Your notes for the interviewer (optional)',
+  'interview.notesExample':
+    'For example: dwell on window functions. Or: the interviewer is a manager without a technical background',
+  'interview.notesGiven': 'Your notes for the interviewer: {notes}',
+  'interview.needsModel': 'Set up a language model in Settings to write questions and mark open answers',
+  'interview.open': 'Practise',
+  'interview.all': 'All interviews',
+  'interview.choose': 'What do you want to be asked about?',
+  'interview.chooseHint':
+    'Up to {max} requirements, two questions each. Your gaps come first. Only the role, the difficulty, the requirements you tick and your notes are used to write the questions, not your résumé',
+  'interview.level': 'Difficulty',
+  'interview.level.easy': 'Warm-up',
+  'interview.level.standard': 'As in an interview',
+  'interview.level.hard': 'Demanding',
+  'interview.start': 'Write the questions',
+  'interview.noQuestions': 'The model wrote no question the app could use. Try again',
+  'interview.past': 'Earlier interviews',
+  'interview.unfinished': 'Not finished',
+  'interview.noScore': 'No score: every question was discarded',
+  'interview.continue': 'Continue',
+  'interview.review': 'Review',
+  'interview.sitHint':
+    'Answer in your own words, as you would say it aloud. An open answer can be marked straight away, improved and marked again, or left to be marked with the rest when you finish. Everything is saved as you go, and you can leave questions blank',
+  'interview.selectAll': 'Select all that apply',
+  'interview.markOne': 'Mark this answer',
+  'interview.markAgain': 'Mark again',
+  'interview.changed': 'Changed since it was marked. What is below is about the earlier version',
+  'interview.tries': 'marked {n} times',
+  'interview.answerHere': 'Type or dictate your answer',
+  'interview.dictation':
+    'Dictation is the one built into your Mac, not part of this app. Keyboard settings in macOS show whether what you say is processed on the device or sent to Apple',
+  'interview.answered': '{n} of {total} answered',
+  'interview.finish': 'Finish and mark',
+  'interview.score': 'Score: {percent}',
+  'interview.points': 'Points: {percent}',
+  'interview.retry': 'Try these questions again',
+  'interview.right': 'Right answer',
+  'interview.wrong': 'Your answer',
+  'interview.blank': 'Not answered',
+  'interview.covered': 'Covered',
+  'interview.notCovered': 'Not covered',
+  'interview.why': 'Why:',
+  'interview.strong': 'A strong answer:',
+  'interview.discard': 'Discard question',
+  'interview.restore': 'Count it again',
+  'interview.discarded': 'Discarded, not in the score',
+  'interview.caveat':
+    'Questions, answer keys and feedback are written by a language model and can be wrong: discard what does not hold up. A point in an open answer counts only where the model could quote your words for it. The score is for practice, not a prediction',
+
   'skills.title': 'Skills',
   'skills.intro':
     'What the postings you applied to keep asking for, compared with one résumé: first what it does not clearly show, then what it already covers. It is built from your fit checks: a language model sorts their requirements into skills, and the app counts the applications behind each',
@@ -264,6 +342,9 @@ const en = {
   'purpose.fit': 'Fit check',
   'purpose.skills': 'Skills',
   'purpose.posting': 'Job posting',
+  'purpose.extract': 'Finding a posting',
+  'purpose.interview': 'Interview questions',
+  'purpose.marking': 'Interview marking',
 
   'sites.heading': 'Websites',
   'sites.state': '{n} allowed',
@@ -282,6 +363,7 @@ const en = {
   'confirm.application': '{name} and its whole history will be removed.',
   'confirm.event': 'The event "{name}" will be removed.',
   'confirm.cv': 'The résumé version "{name}" will be removed.',
+  'confirm.interview': 'The mock interview of {date}, with your answers, will be removed.',
   'confirm.llm': 'The language model setting and its saved key will be removed.',
   'confirm.permanent': 'This cannot be undone.',
 

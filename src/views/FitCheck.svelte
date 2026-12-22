@@ -7,6 +7,7 @@
     fingerprint,
     fitMessages,
     fitScore,
+    gapsFirst,
     verified,
     type FitResult,
   } from '../lib/fit'
@@ -45,14 +46,7 @@
   const score = $derived(saved && fitScore(saved.result.requirements))
   const must = $derived(saved && coverage(saved.result.requirements, 'must_have'))
   const nice = $derived(saved && coverage(saved.result.requirements, 'nice_to_have'))
-  // What needs attention first: gaps, then partial matches, then the rest.
-  const ordered = $derived(
-    saved
-      ? ['missing', 'partial', 'unclear', 'met'].flatMap((status) =>
-          saved!.result.requirements.filter((requirement) => requirement.status === status),
-        )
-      : [],
-  )
+  const ordered = $derived(gapsFirst(saved?.result.requirements ?? []))
 
   async function load() {
     model = await llmStatus()
@@ -273,22 +267,5 @@
 
   .flag {
     color: var(--caution);
-  }
-
-  .status[data-fit='met']::before {
-    background: var(--positive);
-  }
-
-  .status[data-fit='partial']::before {
-    background: var(--caution);
-  }
-
-  .status[data-fit='missing']::before {
-    background: var(--negative);
-  }
-
-  .status[data-fit='unclear']::before {
-    background: transparent;
-    box-shadow: inset 0 0 0 1.5px var(--text-3);
   }
 </style>

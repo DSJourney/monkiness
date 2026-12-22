@@ -19,6 +19,9 @@
     fit: 'purpose.fit',
     skills: 'purpose.skills',
     posting: 'purpose.posting',
+    extract: 'purpose.extract',
+    interview: 'purpose.interview',
+    marking: 'purpose.marking',
   }
   const size = (bytes: number) => `${(bytes / 1024).toFixed(1)} KB`
 </script>

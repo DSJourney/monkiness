@@ -3,6 +3,7 @@
 
 export type Schema =
   | { type: 'string'; enum?: readonly string[]; description?: string }
+  | { type: 'integer'; description?: string }
   | { type: 'array'; items: Schema; description?: string }
   | {
       type: 'object'
@@ -20,6 +21,8 @@ export function problems(value: unknown, schema: Schema, at = 'answer'): string[
       return [`${at} should be one of ${schema.enum.join(', ')}, not "${value}"`]
     return []
   }
+  if (schema.type === 'integer')
+    return Number.isInteger(value) ? [] : [`${at} should be a whole number`]
   if (schema.type === 'array') {
     if (!Array.isArray(value)) return [`${at} should be a list`]
     return value.flatMap((item, index) => problems(item, schema.items, `${at}[${index}]`))

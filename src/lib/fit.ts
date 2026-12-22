@@ -166,6 +166,12 @@ export function verified(result: FitResult, cv: string): FitResult {
   }
 }
 
+/** What needs attention first: gaps, then partial matches, then the rest. */
+export const gapsFirst = (requirements: Requirement[]) =>
+  (['missing', 'partial', 'unclear', 'met'] as const).flatMap((status) =>
+    requirements.filter((requirement) => requirement.status === status),
+  )
+
 /** How much of the posting the CV covers, worked out from the statuses, not asked of the model. */
 export function coverage(requirements: Requirement[], kind?: Requirement['kind']) {
   const of = kind ? requirements.filter((requirement) => requirement.kind === kind) : requirements

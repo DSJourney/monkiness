@@ -13,6 +13,7 @@ const APPLICATION_ID: i64 = 0x4D4E_4B53;
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_init.sql"),
     include_str!("../migrations/0002_shared_analyses.sql"),
+    include_str!("../migrations/0003_interviews.sql"),
 ];
 
 pub type Row = Map<String, Json>;
@@ -246,7 +247,7 @@ mod tests {
             &[],
         )
         .unwrap();
-        assert_eq!(tables[0]["n"], json!(8));
+        assert_eq!(tables[0]["n"], json!(9));
     }
 
     #[test]
@@ -276,10 +277,18 @@ mod tests {
         let kinds = query(&conn, "SELECT kind FROM analyses ORDER BY id", &[]).unwrap();
         assert_eq!(kinds[0]["kind"], json!("fit_llm"));
         assert_eq!(kinds[1]["kind"], json!("skills"));
-        // Deleting the application still takes its own analyses with it, and only those.
+        execute(
+            &conn,
+            "INSERT INTO interviews (application_id, content_json) VALUES (1, '{}')",
+            &[],
+        )
+        .unwrap();
+        // Deleting the application takes its own analyses and interviews with it, and only those.
         execute(&conn, "DELETE FROM applications", &[]).unwrap();
         let left = query(&conn, "SELECT kind FROM analyses", &[]).unwrap();
         assert_eq!(left.len(), 1);
+        let interviews = query(&conn, "SELECT id FROM interviews", &[]).unwrap();
+        assert!(interviews.is_empty());
     }
 
     #[test]

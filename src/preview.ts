@@ -16,7 +16,12 @@ const application = (id: number, company: string, role: string, location: string
   role,
   location,
   work_mode: 'hybrid',
-  url: id === 2 ? 'https://www.careers.example.com/jobs/analytics-lead' : null,
+  url:
+    id === 2
+      ? 'https://www.careers.example.com/jobs/analytics-lead'
+      : id === 3
+        ? 'https://jobs.example.org/plain/product-analyst'
+        : null,
   channel: 'linkedin',
   referral: id === 2 ? 'Former colleague in the platform team' : null,
   cover_letter: id % 2,
@@ -160,6 +165,11 @@ const descriptions = new Map([[1, description]])
 const fitChecks = () => analyses.filter((analysis) => analysis.kind === 'fit_llm')
 
 function rows(sql: string, params: unknown[]) {
+  if (sql.includes('FROM interviews'))
+    return [...interviews].reverse().map((item) => {
+      const { company, role } = applications.find(({ id }) => id === item.application_id)!
+      return { ...item, company, role }
+    })
   if (sql.includes('FROM analyses f') || sql.includes('application_id IS NOT NULL'))
     return fitChecks()
   if (sql.includes('FROM analyses'))
@@ -235,15 +245,88 @@ const careerPage = `<html><head><script type="application/ld+json">${JSON.string
   '@context': 'https://schema.org',
   '@type': 'JobPosting',
   title: 'Analytics Lead',
+  hiringOrganization: { name: 'Acme Robotics' },
+  jobLocation: { address: { addressLocality: 'Porto', addressCountry: 'Portugal' } },
   description:
     '<h2>The role</h2><p>Lead a team of <strong>four analysts</strong> and own reporting for operations.</p><h2>What we are looking for</h2><ul><li>Strong SQL</li><li>Stakeholder communication</li><li>Experience with AWS or GCP</li></ul>',
 })}</script></head><body><main>Loading…</main></body></html>`
+
+// A page without that data, as an older site would serve it: any link with "plain" in it.
+const plainPage = `<body><nav>Home · Jobs · About</nav><main>
+  <p>Jobs at Borealis Health</p><p>Get job alerts by email</p>
+  <h1>Product Analyst</h1><p>Dublin</p>
+  <p>You will work with product managers to measure what we ship, design experiments and explain the results plainly to people who do not read charts for a living.</p>
+  <ul><li>Experimentation and A/B testing</li><li>Cloud data warehouses such as BigQuery</li></ul>
+  <p>To apply, send a résumé and a short note.</p>
+  <h2>Similar jobs</h2><p>Data Engineer · Research Analyst · Finance Analyst</p>
+</main><footer>Privacy · Cookies</footer></body>`
+
+// Stands in for the model when asked to find the posting in such a page.
+function pointers(numbered: string) {
+  const at = (words: string) => Number(new RegExp(`^(\\d+)\\| .*${words}`, 'm').exec(numbered)?.[1])
+  return {
+    title: 'Product Analyst',
+    company: 'Borealis Health',
+    location: 'Cork', // not what the page says, so the app drops it
+    first_line: at('# Product Analyst'),
+    last_line: at('To apply'),
+  }
+}
+
+// Stands in for the model on an interview: a closed and an open question per requirement,
+// every second closed one with two right options, and marks that quote the first sentence
+// of an answer for the first criterion and the second, if there is one, for the next.
+function questions(sent: string) {
+  return {
+    questions: [...sent.matchAll(/^(r\d+): (.*)$/gm)].flatMap(([, requirement, text], index) => [
+      {
+        requirement,
+        format: index % 2 ? 'multiple' : 'choice',
+        question: `A colleague asks where to begin with "${text}". What do you suggest first?`,
+        options: [
+          'Agree on the decision it should support',
+          'Pick the tool the team already pays for',
+          'Copy the approach of another team',
+          'Wait until all the data is complete',
+        ],
+        right: [
+          'Agree on the decision it should support',
+          ...(index % 2 ? ['Pick the tool the team already pays for'] : []),
+        ],
+        explanation: 'The decision sets what is worth measuring. Starting from the tool skips that.',
+        criteria: [],
+      },
+      {
+        requirement,
+        format: 'open',
+        question: `Tell me about a time when "${text}" mattered in your work.`,
+        options: [],
+        right: [],
+        explanation: 'Name the situation, what you did yourself, and what changed as a result.',
+        criteria: ['Describes a concrete situation', 'Says what you did yourself', 'Gives a result'],
+      },
+    ]),
+  }
+}
+
+const marking = (sent: string) => ({
+  marks: [...sent.matchAll(/<item id="(q\d+)">[\s\S]*?<answer>\n([\s\S]*?)\n<\/answer>/g)].map(
+    ([, item, answer]) => ({
+      item,
+      quotes: [...answer.split(/(?<=\.)\s+/), 'words that were never said'].slice(0, 2).concat(''),
+      feedback: 'The situation is clear. Say what you did yourself, and finish with a number.',
+    }),
+  ),
+})
+
+const interviews: { id: number; application_id: unknown; model: unknown; content_json: unknown; created_at: string }[] = []
 
 const sites = ['careers.example.com']
 
 mockWindows('main')
 mockIPC((command, payload) => {
-  const { sql, params, purpose, body, site } = (payload ?? {}) as {
+  const { sql, params, purpose, body, site, url } = (payload ?? {}) as {
+    url?: string
     sql?: string
     params?: unknown[]
     purpose?: string
@@ -251,12 +334,14 @@ mockIPC((command, payload) => {
     body?: { messages: { content: string }[] }
   }
   if (command === 'app_info')
-    return { data_path: '(browser preview)', schema_version: 2, development: true }
+    return { data_path: '(browser preview)', schema_version: 3, development: true }
   if (command === 'db_query') return rows(sql ?? '', params ?? [])
   if (command === 'llm_status')
     return { base_url: 'https://api.mistral.ai/v1', model: 'mistral-medium-latest', host: 'api.mistral.ai', local: false, key_saved: true }
   if (command === 'llm_request') {
-    const answer = purpose === 'skills' ? grouping(body?.messages.at(-1)?.content ?? '') : fit
+    const sent = body?.messages.at(-1)?.content ?? ''
+    const stand = { skills: grouping, extract: pointers, interview: questions, marking }
+    const answer = stand[purpose as keyof typeof stand]?.(sent) ?? fit
     return new Promise((resolve) =>
       setTimeout(
         () =>
@@ -269,12 +354,24 @@ mockIPC((command, payload) => {
     )
   }
   if (command === 'page_fetch')
-    return new Promise((resolve) => setTimeout(() => resolve({ html: careerPage }), 800))
+    return new Promise((resolve) =>
+      setTimeout(() => resolve({ html: url?.includes('plain') ? plainPage : careerPage }), 800),
+    )
   if (command === 'page_sites') return [...sites]
   if (command === 'page_forget') return void sites.splice(sites.indexOf(site ?? ''), 1)
   if (command === 'outbound_log')
     return [{ at: Math.floor(Date.now() / 1000) - 120, service: 'page', purpose: 'posting', host: 'careers.example.com', bytes_sent: 52, outcome: 'ok' }, { at: Math.floor(Date.now() / 1000) - 600, service: 'llm', purpose: 'fit', host: 'api.mistral.ai', bytes_sent: 6200, outcome: 'ok' }]
   if (command === 'db_execute') {
+    if (sql?.startsWith('INSERT INTO interviews')) {
+      const [application_id, model, content_json] = params ?? []
+      const id = interviews.length + 1
+      interviews.push({ id, application_id, model, content_json, created_at: new Date().toISOString() })
+      return { rows_affected: 1, last_insert_id: id }
+    }
+    if (sql?.startsWith('UPDATE interviews'))
+      interviews.find(({ id }) => id === params?.[1])!.content_json = params?.[0]
+    if (sql?.startsWith('DELETE FROM interviews'))
+      interviews.splice(interviews.findIndex(({ id }) => id === params?.[0]), 1)
     if (sql?.includes("INTO documents (kind, application_id, title, text) VALUES ('jd'"))
       descriptions.set(Number(params?.[0]), String(params?.[2]))
     if (sql?.includes('INTO analyses')) {
