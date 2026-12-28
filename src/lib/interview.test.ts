@@ -9,6 +9,7 @@ import {
   newInterview,
   pointsFor,
   questionMessages,
+  readInterview,
   QUESTIONS_SCHEMA,
   scoreOf,
   toMark,
@@ -90,6 +91,7 @@ test('a question that does not hold together is dropped', () => {
     { ...choice, right: ['Left join', 'Inner join'] },
     { ...choice, right: [] },
     { ...choice, options: ['Left join', 'Left join', 'Inner join'] },
+    { ...choice, options: ['Inner join', 'Cross join', 'Self join', ' '], right: [''] },
     { ...choice, requirement: 'r3' },
     { ...choice, requirement: 'SQL' },
     { ...multiple, right: ['A join'] },
@@ -151,7 +153,7 @@ test('a point counts only when its quote is in the answer', () => {
     feedback: 'Ok.',
   })
   expect(scoreOf({ ...interview, marks, finished: true })).toBeCloseTo((1 + 1 + 1 / 3) / 3)
-  expect(() => marksOf({ marks: [] }, interview, toMark(interview))).toThrow('did not mark every')
+  expect(() => marksOf({ marks: [] }, interview, toMark(interview))).toThrow('did not say which')
 })
 
 test('marks under a wrong reference are taken in the order asked, if none is missing', () => {
@@ -166,7 +168,36 @@ test('marks under a wrong reference are taken in the order asked, if none is mis
 
   const swapped = [mark('q4', 'I cut churn'), mark(' q3 ', 'the true figure')]
   expect(marksOf({ marks: swapped }, interview, open).q3.quotes[0]).toBe('the true figure')
-  expect(() => marksOf({ marks: [mark('q1', '')] }, interview, open)).toThrow('did not mark every')
+  expect(() => marksOf({ marks: [mark('q1', '')] }, interview, open)).toThrow('did not say which')
+})
+
+test('marks out of order as well as under a wrong reference are not used', () => {
+  const interview = { ...answered(), answers: { q3: [said], q4: ['Last year I cut churn.'] } }
+  interview.questions.push({ ...interview.questions[2], id: 'q4' })
+  const mark = (item: string, quote: string) => ({ item, quotes: [quote], feedback: 'About one of them' })
+  const turned = [mark('second', 'I cut churn'), mark('first', 'the true figure')]
+  expect(() => marksOf({ marks: turned }, interview, toMark(interview))).toThrow('did not say which')
+  // A quote that is in no answer says nothing about the order; it just earns no point.
+  const invented = [mark('first', 'Not said'), mark('second', 'I cut churn')]
+  const marks = marksOf({ marks: invented }, interview, toMark(interview))
+  expect([marks.q3.quotes[0], marks.q4.quotes[0]]).toEqual(['', 'I cut churn'])
+})
+
+test('feedback never lands on another answer when only some references match', () => {
+  const interview = { ...answered(), answers: { q3: [said], q4: ['I cut churn.'], q5: ['Yes.'] } }
+  const third = interview.questions[2]
+  interview.questions.push({ ...third, id: 'q4' }, { ...third, id: 'q5' })
+  const open = toMark(interview)
+  const mark = (item: string, feedback: string) => ({ item, quotes: [], feedback })
+
+  // One left over on each side: they belong together, whatever the order.
+  const one = { marks: [mark('q4', 'four'), mark('q5', 'five'), mark('?', 'three')] }
+  const marks = marksOf(one, interview, open)
+  expect(open.map(({ id }) => marks[id].feedback)).toEqual(['three', 'four', 'five'])
+
+  // Two left over: which is which cannot be told, so neither is used.
+  const two = { marks: [mark('q4', 'four'), mark('?', 'a'), mark('??', 'b')] }
+  expect(Object.keys(marksOf(two, interview, open))).toEqual(['q4'])
 })
 
 test('a mark holds only for the answer it was made for, and counts the tries', () => {
@@ -219,4 +250,18 @@ test('the schemas accept the expected answers', () => {
   expect(problems(written, QUESTIONS_SCHEMA)).toEqual([])
   expect(problems({ questions: [{ ...open, format: 'essay' }] }, QUESTIONS_SCHEMA)).toHaveLength(1)
   expect(problems(marking('a'), MARKS_SCHEMA)).toEqual([])
+})
+
+test('a stored interview is read only if nothing a view needs is missing', () => {
+  const whole = { ...answered(), marks: { q3: { answer: said, tries: 1, quotes: [''], feedback: '' } } }
+  const read = (value: unknown) => readInterview(JSON.parse(JSON.stringify(value)))
+  expect(read(whole)).toEqual(whole)
+  // Marks are saved by comparing with what was stored, so nothing may be added on reading.
+  expect(JSON.stringify(read(whole))).toBe(JSON.stringify(whole))
+  for (const part of ['level', 'questions', 'answers', 'discarded', 'marks'])
+    expect(read({ ...whole, [part]: undefined }), part).toBeNull()
+  expect(read({ ...whole, questions: [{}] })).toBeNull()
+  expect(read({ ...whole, answers: { q1: 'Left join' } })).toBeNull()
+  expect(read({ ...whole, marks: { q3: {} } })).toBeNull()
+  expect(read(null)).toBeNull()
 })

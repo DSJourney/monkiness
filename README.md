@@ -42,6 +42,7 @@ flowchart TB
   end
 
   model{{"The language model you approved<br/>a hosted provider, or one on this computer"}}
+  site{{"The website of a posting you asked for<br/>once you have allowed that website"}}
 
   you --> screens
   screens <--> logic
@@ -54,10 +55,16 @@ flowchart TB
   policy <--> rules
   gate -- "reads the key" --> keys
   gate -- "HTTPS, approved host only" --> model
+  gate -- "HTTPS, allowed websites only" --> site
   gate -- "records every request" --> rules
 ```
 
-The only arrow that leaves your computer is the one from the outbound gate to the language model, and it exists only after you approve a model in a native dialog. With no model set up, the app makes no connections at all.
+Only the outbound gate opens connections, and only for two things, each of which you start yourself:
+
+- **Asking the language model.** Goes to the one host you approved in a native dialog. A model at an address on this computer is asked directly; whether that server then passes your text on, as Ollama does for its cloud models, is up to its own settings and beyond what this app can see.
+- **Fetching a posting from its link.** Goes to the website of that link. A native dialog asks before the first page from each website; later pages from it are fetched without asking, until you withdraw it in Settings. A website is allowed by its exact host name, except that `www.example.com` and `example.com` count as one. If a page redirects to another website, the app asks again before following.
+
+With no model set up and no posting fetched, the app makes no connections at all.
 
 ### What happens in a fit check
 
@@ -72,10 +79,10 @@ sequenceDiagram
   UI->>You: Shows the exact text that would be sent
   You->>UI: Send
   UI->>Shell: The conversation (posting and CV text)
-  Note over Shell: Is a model approved? Is its key in the keychain?
+  Note over Shell: Is this still the approved model? Is its key in the keychain?<br/>Writes the request to the outbound log, or stops here
   Shell->>Model: HTTPS request, with address, model name and key added here
   Model-->>Shell: Answer as JSON
-  Note over Shell: Appends the request to the outbound log
+  Note over Shell: Adds to the log how the request ended
   Shell-->>UI: Answer
   Note over UI: Checks the answer's shape<br/>Verifies every quote against the CV<br/>Works out the coverage figure itself
   UI->>Shell: Saves the result in the database
@@ -86,15 +93,15 @@ sequenceDiagram
 
 | Risk | What stops it |
 |---|---|
-| The app sends your data somewhere without your knowing | The interface has no network access at all, by content security policy. Every request goes through one Rust module, only to a host you approved in a native dialog, and is written to a log you can read in Settings. |
+| The app sends your data somewhere without your knowing | The interface has no network access at all, by content security policy. The window cannot be sent to another page either. Every request goes through one Rust module, only to a host you approved in a native dialog, and is written to a log, the latest 200 entries of which are shown in Settings. Each is written down before it goes out, and how it ended is added after; if it cannot be written down, it is not sent. |
 | A script hidden in a pasted or fetched page runs inside the app | Pasted and fetched content is only ever shown as text. It is never rendered as HTML, and a lint rule forbids doing so. Scripts and `eval` are blocked by the same policy. |
-| Pasted text changes a database query | Every query passes values as parameters; text is never spliced into SQL. |
+| Pasted text changes a database query | Every query passes values as parameters; text is never spliced into SQL. Statements from the interface can read and change rows only: the app shell refuses any that would alter the schema or touch another file. |
 | Text in a posting gives orders to the language model | The model is told to treat documents as data and has no tools, so it cannot act. Its answer is checked in code: the shape, every quote against your CV, and the score is computed by the app, not taken from the model. |
 | The model invents experience you do not have | A requirement counts as met only if its quote really is in your CV. Suggestions that would need a new claim come back as questions to you. |
-| The API key leaks | It is kept in the system keychain, never in the database, an export or this repository. Once saved, it is never given back to the interface, and it is only sent to the host it was entered for. |
-| A request is quietly redirected to another server | The interface cannot choose the address or the model; the app shell uses only what you approved, and does not follow redirects. |
+| The API key leaks | It is kept in the system keychain, never in the database, an export or this repository. Once saved, it is never given back to the interface, and it is stored under the host it was entered for and only sent there. |
+| A request is quietly redirected to another server | The interface cannot choose the address or the model; the app shell uses only what you approved, and does not follow a model's redirects. If the approved model changes while an answer is awaited, nothing more is sent. |
 | Building or testing the app damages your data | Development builds use their own database, policy file and keychain entry. |
-| Your data is lost or stuck on one machine | Export writes everything to one file; import validates it and backs up what it replaces. |
+| Your data is lost or stuck on one machine | Export writes everything to one file, and replaces an earlier export only once the new one is complete. Import checks a copy first, backs up what it replaces, and only then swaps it in; if that fails, the old data is opened again. It waits for any answer still on its way. Nothing can be saved over the app's own files. |
 
 What these do not cover: anyone who can log in to your computer as you can open the database file, so disk encryption (FileVault, BitLocker) matters; and whatever you send to a hosted model is handled under that provider's terms, not this app's.
 

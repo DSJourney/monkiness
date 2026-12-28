@@ -33,12 +33,21 @@ fn app_info(db: State<Db>) -> Result<AppInfo, String> {
 
 #[tauri::command]
 fn db_query(db: State<Db>, sql: String, params: Vec<Json>) -> Result<Vec<db::Row>, String> {
-    db::query(&db.conn.lock().unwrap(), &sql, &params)
+    db::query(&mut db.conn.lock().unwrap(), &sql, &params)
 }
 
 #[tauri::command]
 fn db_execute(db: State<Db>, sql: String, params: Vec<Json>) -> Result<db::Executed, String> {
-    db::execute(&db.conn.lock().unwrap(), &sql, &params)
+    db::execute(&mut db.conn.lock().unwrap(), &sql, &params)
+}
+
+/// Runs several statements as one change: all of them take effect, or none does.
+#[tauri::command]
+fn db_execute_all(
+    db: State<Db>,
+    statements: Vec<db::Statement>,
+) -> Result<Vec<db::Executed>, String> {
+    db::execute_all(&mut db.conn.lock().unwrap(), &statements)
 }
 
 /// Asks where to save, then writes a copy of all data there. Returns the path, or None if cancelled.
@@ -55,7 +64,7 @@ async fn export_data(app: AppHandle, db: State<'_, Db>) -> Result<Option<String>
         return Ok(None);
     };
     let dest = dest.into_path().map_err(|e| e.to_string())?;
-    db::export(&db.conn.lock().unwrap(), &dest)?;
+    db::export(&db.conn.lock().unwrap(), &db.path, &dest)?;
     Ok(Some(dest.display().to_string()))
 }
 
@@ -65,7 +74,7 @@ struct LlmStatus {
     base_url: String,
     model: String,
     host: String,
-    /// Runs on this computer, so nothing sent to it leaves.
+    /// Served from this computer, so the app itself sends nothing out.
     local: bool,
     key_saved: bool,
 }
@@ -102,7 +111,7 @@ async fn llm_configure(
     let host = policy::host_of(&url);
     let message = if policy::is_local(&url) {
         format!(
-            "Monkiness will use the language model running on this computer at {host}.\n\nNothing you analyse with it leaves this computer."
+            "Monkiness will send what you choose to analyse to the language model server on this computer at {host}, and nowhere else.\n\nIf that server passes requests on, for example to a model in the cloud, your data goes where it sends it."
         )
     } else {
         format!(
@@ -123,39 +132,15 @@ async fn llm_configure(
         return Ok(false);
     }
 
-    let previous = store.get().llm;
-    let same_host = previous
-        .as_ref()
-        .and_then(|llm| policy::chat_endpoint(&llm.base_url).ok())
-        .is_some_and(|old| policy::host_of(&old) == host);
-    let key = key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
-    let key_saved = match key {
-        Some(key) => {
-            egress.save_key(&key)?;
-            true
-        }
-        // A key is only ever sent to the host it was entered for.
-        None if same_host => previous.is_some_and(|llm| llm.key_saved),
-        None => {
-            egress.forget_key()?;
-            false
-        }
-    };
-    store.update(|policy| {
-        policy.llm = Some(policy::Llm {
-            base_url: base_url.trim().to_string(),
-            model,
-            key_saved,
-        })
-    })?;
+    let key = key.as_deref().map(str::trim).filter(|key| !key.is_empty());
+    egress.adopt(&store, &base_url, &model, key)?;
     Ok(true)
 }
 
 /// Removes the approved model and its key. Taking permission away needs no confirmation.
 #[tauri::command]
 fn llm_forget(store: State<policy::Store>, egress: State<egress::Egress>) -> Result<(), String> {
-    egress.forget_key()?;
-    store.update(|policy| policy.llm = None)
+    egress.abandon(&store)
 }
 
 #[tauri::command]
@@ -164,9 +149,10 @@ async fn llm_request(
     egress: State<'_, egress::Egress>,
     id: String,
     purpose: String,
-    body: Json,
+    approved: egress::Approved,
+    body: egress::Conversation,
 ) -> Result<Json, String> {
-    egress.chat(&store, id, purpose, body).await
+    egress.chat(&store, id, purpose, approved, body).await
 }
 
 #[tauri::command]
@@ -243,6 +229,7 @@ fn outbound_log(store: State<policy::Store>) -> Vec<policy::LogEntry> {
 #[tauri::command]
 async fn save_text_file(
     app: AppHandle,
+    db: State<'_, Db>,
     suggested_name: String,
     contents: String,
 ) -> Result<Option<String>, String> {
@@ -255,7 +242,7 @@ async fn save_text_file(
         return Ok(None);
     };
     let dest = dest.into_path().map_err(|e| e.to_string())?;
-    std::fs::write(&dest, contents).map_err(|e| e.to_string())?;
+    db::save_file(&db.path, &dest, contents.as_ref())?;
     Ok(Some(dest.display().to_string()))
 }
 
@@ -271,7 +258,7 @@ async fn save_document_file(
         return Ok(None);
     };
     let dest = dest.into_path().map_err(|e| e.to_string())?;
-    std::fs::write(&dest, contents).map_err(|e| e.to_string())?;
+    db::save_file(&db.path, &dest, contents.as_ref())?;
     Ok(Some(dest.display().to_string()))
 }
 
@@ -304,10 +291,28 @@ async fn import_data(app: AppHandle, db: State<'_, Db>) -> Result<Option<String>
     Ok(Some(backup.display().to_string()))
 }
 
+/// Whether an address is the app's own interface. The content policy stops the page from
+/// fetching anything, but not from being sent to another address, data and all, so the
+/// window is kept from ever going anywhere else.
+fn is_own_page(url: &tauri::Url, development: bool) -> bool {
+    match (url.scheme(), url.host_str(), url.port()) {
+        ("tauri", Some("localhost"), None) => true,
+        // The same address, as Windows spells it.
+        ("http" | "https", Some("tauri.localhost"), None) => true,
+        ("http", Some("localhost"), Some(1420)) => development,
+        _ => url.as_str() == "about:blank",
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("stay")
+                .on_navigation(|_, url| is_own_page(url, tauri::is_dev()))
+                .build(),
+        )
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -335,6 +340,7 @@ pub fn run() {
             app_info,
             db_query,
             db_execute,
+            db_execute_all,
             export_data,
             import_data,
             save_text_file,
@@ -351,4 +357,27 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Monkiness");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_stays_on_the_apps_own_page() {
+        let own = |address: &str, dev| is_own_page(&tauri::Url::parse(address).unwrap(), dev);
+        assert!(own("tauri://localhost/", false));
+        assert!(own("http://tauri.localhost/index.html", false));
+        assert!(own("http://localhost:1420/", true));
+        for elsewhere in [
+            "http://localhost:1420/",
+            "https://example.com/?data=1",
+            "https://tauri.localhost.example.com/",
+            "http://localhost:11434/v1",
+            "file:///etc/passwd",
+            "data:text/html,hello",
+        ] {
+            assert!(!own(elsewhere, false), "{elsewhere}");
+        }
+    }
 }

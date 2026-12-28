@@ -1,5 +1,5 @@
-import { execute, query, type Param } from './db'
-import { fitOf, type Fit, type FitResult } from './fit'
+import { execute, executeAll, query, type Param } from './db'
+import { fitOf, readFit, type Fit } from './fit'
 import { getSetting, setSetting } from './settings'
 import { summarise, type EventType, type Summary } from './status'
 
@@ -20,6 +20,7 @@ export type Application = {
   notes: string | null
   /** The CV version sent, if recorded. */
   cv_id: number | null
+  created_at: string
 }
 
 export type AppEvent = {
@@ -38,17 +39,29 @@ export type Tracked = Application & {
   fit: Fit | null
 }
 
-type EditableField = Exclude<keyof Application, 'id'>
+type EditableField = Exclude<keyof Application, 'id' | 'created_at'>
 type EditableEventField = Exclude<keyof AppEvent, 'id' | 'application_id'>
 
 const APPLICATION_COLUMNS =
-  'id, company, role, location, work_mode, url, channel, referral, cover_letter, salary_note, notes, cv_id'
+  'id, company, role, location, work_mode, url, channel, referral, cover_letter, salary_note, notes, cv_id, created_at'
 
 type FitRow = {
   application_id: number
   result_json: string
+  role: string
+  company: string
   description: string | null
   cv: string | null
+}
+
+/** The score of a stored check; none if the record cannot be read, which must not stop the rest. */
+function storedFit(row: FitRow): Fit | null {
+  try {
+    const result = readFit(JSON.parse(row.result_json))
+    return result && fitOf(result, row)
+  } catch {
+    return null
+  }
 }
 
 /** Every application with its events (newest first), derived status and match score. */
@@ -61,7 +74,7 @@ export async function loadTracked(today: string, quietDays: number): Promise<Tra
     ),
     // Each application's latest fit check, beside the two documents as they are now.
     query<FitRow>(
-      `SELECT f.application_id, f.result_json, jd.text AS description, cv.text AS cv
+      `SELECT f.application_id, f.result_json, a.role, a.company, jd.text AS description, cv.text AS cv
        FROM analyses f
        JOIN applications a ON a.id = f.application_id
        LEFT JOIN documents jd ON jd.kind = 'jd' AND jd.application_id = a.id
@@ -72,12 +85,7 @@ export async function loadTracked(today: string, quietDays: number): Promise<Tra
     ),
   ])
   const byApplication = Map.groupBy(events, (e) => e.application_id)
-  const fitByApplication = new Map(
-    fits.map((row) => [
-      row.application_id,
-      fitOf(JSON.parse(row.result_json) as FitResult, row.description, row.cv),
-    ]),
-  )
+  const fitByApplication = new Map(fits.map((row) => [row.application_id, storedFit(row)]))
   return applications.map((application) => {
     const own = byApplication.get(application.id) ?? []
     return {
@@ -90,16 +98,49 @@ export async function loadTracked(today: string, quietDays: number): Promise<Tra
 }
 
 export const listApplicationNames = () =>
-  query<{ id: number; company: string; role: string }>(
-    'SELECT id, company, role FROM applications',
+  query<{ id: number; company: string; role: string; created_at: string }>(
+    'SELECT id, company, role, created_at FROM applications',
   )
 
-export async function createApplication(company: string, role: string, appliedOn: string | null) {
-  const { last_insert_id: id } = await execute(
-    'INSERT INTO applications (company, role) VALUES (?1, ?2)',
-    [company, role],
-  )
-  if (appliedOn) await addEvent(id, 'applied', appliedOn)
+export type NewApplication = {
+  company: string
+  role: string
+  location: string | null
+  url: string | null
+  appliedOn: string | null
+  /** The text of the posting, and the page it was read from. */
+  description: { text: string; sourceUrl: string } | null
+}
+
+/** Adds an application with everything known about it, or fails without adding anything. */
+export async function createApplication(added: NewApplication): Promise<number> {
+  const { company, role, location, url, appliedOn, description } = added
+  // Inside the one change, the newest application is the one just added.
+  const newest = '(SELECT max(id) FROM applications)'
+  const [{ last_insert_id: id }] = await executeAll([
+    {
+      sql: 'INSERT INTO applications (company, role, location, url) VALUES (?1, ?2, ?3, ?4)',
+      params: [company, role, location, url],
+    },
+    ...(appliedOn
+      ? [
+          {
+            sql: `INSERT INTO events (application_id, type, occurred_on)
+                  VALUES (${newest}, 'applied', ?1)`,
+            params: [appliedOn],
+          },
+        ]
+      : []),
+    ...(description?.text.trim()
+      ? [
+          {
+            sql: `INSERT INTO documents (kind, application_id, title, text, source_url)
+                  VALUES ('jd', ${newest}, ?1, ?2, ?3)`,
+            params: [`${role} · ${company}`, description.text, description.sourceUrl],
+          },
+        ]
+      : []),
+  ])
   return id
 }
 

@@ -56,6 +56,7 @@
     })
 
   function choose() {
+    key = '' // entered for the provider chosen before
     address = PRESETS[provider].address
     model = PRESETS[provider].model
   }
@@ -63,7 +64,10 @@
   const save = () =>
     attempt(async () => {
       // The app shell asks for confirmation in a native dialog before anything is stored.
-      if (await configureLlm(address, model, key || null)) key = ''
+      await configureLlm(address, model, key || null)
+      // Allowed or not, the form goes back to the model in use, and a key typed for another
+      // address must not stay behind in it.
+      key = ''
       await load()
     })
 
@@ -117,7 +121,13 @@
           <label for="llm-address">{t('llm.address')}</label>
           <Help text={t('help.address')} />
         </span>
-        <input id="llm-address" bind:value={address} autocapitalize="off" spellcheck="false" />
+        <input
+          id="llm-address"
+          bind:value={address}
+          onchange={() => (key = '')}
+          autocapitalize="off"
+          spellcheck="false"
+        />
       </div>
       {#if provider !== 'local'}
         <div class="field wide">

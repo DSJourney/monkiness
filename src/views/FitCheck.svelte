@@ -1,36 +1,36 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import { latestAnalysis, saveAnalysis, type Analysis } from '../lib/analyses'
+  import type { Application } from '../lib/applications'
   import { getCvText } from '../lib/cv'
   import {
     coverage,
     FIT_SCHEMA,
-    fingerprint,
+    fingerprints,
     fitMessages,
     fitScore,
     gapsFirst,
+    readFit,
     verified,
     type FitResult,
+    type WrittenFit,
   } from '../lib/fit'
-  import { askJson, llmStatus, type LlmStatus, type Message } from '../lib/llm'
+  import { askJson, llmStatus, type LlmStatus } from '../lib/llm'
+  import { modelRequest } from '../lib/request.svelte'
   import { confirmSend } from '../lib/send.svelte'
   import { formatPercent, t } from '../lib/text'
   import AnalysisMeta from './AnalysisMeta.svelte'
 
   let {
-    applicationId,
-    title,
-    company,
-    cvId,
+    application,
     description,
     stale,
     onchange,
   }: {
-    applicationId: number
-    title: string
-    company: string
-    cvId: number | null
+    /** The application, with the CV version recorded as sent with it. */
+    application: Application
     description: string | null
-    /** The job description or the CV sent has changed since the saved check. */
+    /** The posting or the CV sent has changed since the saved check. */
     stale: boolean
     /** Called after a new check has been saved. */
     onchange: () => void
@@ -38,10 +38,14 @@
 
   let model = $state<LlmStatus | null>(null)
   let saved = $state<Analysis<FitResult> | null>(null)
-  let running = $state<AbortController | null>(null)
-  let seconds = $state(0)
   let error = $state('')
   let detailDialog: HTMLDialogElement
+  const request = modelRequest()
+
+  const { role, company, cv_id: cvId } = $derived(application)
+  // Once the user has opened another application, the property above is about that one, and
+  // a check still running here would be saved for it.
+  const subject = untrack(() => ({ id: application.id, created_at: application.created_at }))
 
   const score = $derived(saved && fitScore(saved.result.requirements))
   const must = $derived(saved && coverage(saved.result.requirements, 'must_have'))
@@ -50,44 +54,43 @@
 
   async function load() {
     model = await llmStatus()
-    saved = await latestAnalysis<FitResult>(applicationId, 'fit_llm')
+    saved = await latestAnalysis(subject.id, 'fit_llm', readFit)
   }
 
   async function start() {
     error = ''
+    // What is sent, and what the result is kept with, is what is on screen now, whatever is
+    // edited or opened while waiting.
+    const [using, version] = [model!, cvId!]
+    const posting = { title: role, company, description: description! }
     try {
-      const cv = await getCvText(cvId!)
-      const messages = fitMessages({ title, company, description: description! }, cv, 'English')
-      // The fingerprint is of what is sent now, whatever is edited while waiting.
-      const inputs = fingerprint(description!, cv)
+      const cv = await getCvText(version)
+      const messages = fitMessages(posting, cv, 'English')
       // A hosted model: the user sees exactly what will leave, and it goes only on a yes.
-      if (await confirmSend(model!, messages)) await run(messages, cv, inputs)
-    } catch (cause) {
-      error = String(cause)
-    }
-  }
-
-  async function run(messages: Message[], cv: string, inputs: string) {
-    running = new AbortController()
-    seconds = 0
-    const clock = setInterval(() => (seconds += 1), 1000)
-    try {
-      const { answer, usage } = await askJson<FitResult>(
-        'fit',
-        messages,
-        'fit_check',
-        FIT_SCHEMA,
-        running.signal,
+      if (!(await confirmSend(using, messages))) return
+      await request.run(
+        async (signal) => {
+          const { answer, usage } = await askJson<WrittenFit>(
+            using,
+            'fit',
+            messages,
+            'fit_check',
+            FIT_SCHEMA,
+            signal,
+          )
+          const result: FitResult = {
+            ...verified(answer, cv),
+            ...fingerprints({ role: posting.title, ...posting, cv }),
+            usage,
+          }
+          await saveAnalysis('fit_llm', [subject], version, using.model, result)
+        },
+        { outlivesView: true },
       )
-      const result: FitResult = { ...verified(answer, cv), inputs, usage }
-      await saveAnalysis(applicationId, 'fit_llm', cvId, model!.model, result)
-      saved = await latestAnalysis<FitResult>(applicationId, 'fit_llm')
+      saved = await latestAnalysis(subject.id, 'fit_llm', readFit)
       onchange()
     } catch (cause) {
       error = String(cause)
-    } finally {
-      clearInterval(clock)
-      running = null
     }
   }
 
@@ -111,10 +114,10 @@
     <p class="secondary selectable">{saved.result.summary}</p>
   {/if}
 
-  {#if running}
+  {#if request.running}
     <div class="actions">
-      <span class="small">{t('analysis.waiting', { model: model?.model ?? '', seconds })}</span>
-      <button onclick={() => running?.abort()}>{t('action.cancel')}</button>
+      <span class="small">{t('analysis.waiting', { model: model?.model ?? '', seconds: request.seconds })}</span>
+      <button onclick={() => request.cancel()}>{t('action.cancel')}</button>
     </div>
   {:else if !model}
     <p class="small">{t('fit.needsModel')}</p>
@@ -138,7 +141,7 @@
 
 <dialog class="sheet" bind:this={detailDialog}>
   <header>
-    <h2>{t('fit.title')}: {title} · {company}</h2>
+    <h2>{t('fit.title')}: {role} · {company}</h2>
     <button class="quiet" onclick={() => detailDialog.close()}>{t('action.close')}</button>
   </header>
   {#if saved && must && nice}

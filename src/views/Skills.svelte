@@ -1,18 +1,21 @@
 <script lang="ts">
-  import { latestAnalysis, latestOfEach, saveAnalysis, type Analysis } from '../lib/analyses'
+  import { latestAnalysis, latestOfEach, saveAnalysis, type Analysis, type Subject } from '../lib/analyses'
   import { listApplicationNames } from '../lib/applications'
   import { getCvText, listCvs, type Cv } from '../lib/cv'
-  import type { FitResult } from '../lib/fit'
+  import { readFit } from '../lib/fit'
   import { askJson, llmStatus, type LlmStatus } from '../lib/llm'
+  import { modelRequest } from '../lib/request.svelte'
   import { confirmSend } from '../lib/send.svelte'
   import { getSkillsCv, getSkillsExcluded, setSkillsCv, setSkillsExcluded } from '../lib/settings'
   import {
     confirmed,
     inputsOf,
     rankSkills,
+    readSkills,
     sameInputs,
     SKILLS_SCHEMA,
     skillsMessages,
+    speaksFor,
     type Check,
     type Grouping,
     type RankedSkill,
@@ -30,17 +33,17 @@
   let cvs = $state<Cv[]>([])
   let cv = $state<{ id: number; text: string } | null>(null)
   let names = $state(new Map<number, string>())
+  let subjects = $state<Subject[]>([])
   let saved = $state<Analysis<SkillsResult> | null>(null)
-  let running = $state<AbortController | null>(null)
-  let seconds = $state(0)
   let error = $state('')
+  const request = modelRequest()
 
   // The requirements of the chosen applications as their fit checks stand now; the saved
   // ranking keeps those it was made from.
   const chosen = $derived(checks.filter((check) => !excluded.has(check.applicationId)))
   const current = $derived(inputsOf(chosen, cv))
-  // A fit check made with another résumé cannot speak for this one: the model is asked.
-  const other = (check: Check) => cv !== null && check.cvId !== cv.id
+  // A fit check that cannot speak for this résumé leaves its requirements to the model.
+  const other = (check: Check) => cv !== null && !speaksFor(check, cv)
   const judged = $derived(chosen.filter(other).length)
   const ranking = $derived(saved && rankSkills(saved.result))
   const stale = $derived(saved !== null && !sameInputs(saved.result, current))
@@ -48,16 +51,18 @@
   async function load() {
     model = await llmStatus()
     const [fits, applications, left, versions, remembered] = await Promise.all([
-      latestOfEach<FitResult>('fit_llm'),
+      latestOfEach('fit_llm', readFit),
       listApplicationNames(),
       getSkillsExcluded(),
       listCvs(),
       getSkillsCv(),
     ])
     names = new Map(applications.map(({ id, company, role }) => [id, `${company} · ${role}`]))
+    subjects = applications.map(({ id, created_at }) => ({ id, created_at }))
     checks = fits.map(({ applicationId, cvId, result }) => ({
       applicationId,
       cvId,
+      cv: result.cv,
       requirements: result.requirements,
     }))
     excluded = left
@@ -73,9 +78,8 @@
   }
 
   async function show() {
-    const found = await latestAnalysis<SkillsResult>(null, 'skills')
     // A ranking kept by an earlier build knew only the unmet requirements: made again, not shown.
-    saved = found?.result.asked ? found : null
+    saved = await latestAnalysis(null, 'skills', readSkills)
   }
 
   /** Takes one application in or out of the comparison, and remembers the choice. */
@@ -105,34 +109,36 @@
   async function start() {
     error = ''
     const inputs = current
+    const using = model!
+    const about = subjects.filter(({ id }) => chosen.some((check) => check.applicationId === id))
     const resume = cv?.text ?? ''
     const messages = skillsMessages(inputs.asked, resume, 'English')
-    // A hosted model: the user sees exactly what will leave, and it goes only on a yes.
-    if (!(await confirmSend(model!, messages))) return
-    running = new AbortController()
-    seconds = 0
-    const clock = setInterval(() => (seconds += 1), 1000)
     try {
-      const { answer, usage } = await askJson<Grouping>(
-        'skills',
-        messages,
-        'skills',
-        SKILLS_SCHEMA,
-        running.signal,
+      // A hosted model: the user sees exactly what will leave, and it goes only on a yes.
+      if (!(await confirmSend(using, messages))) return
+      await request.run(
+        async (signal) => {
+          const { answer, usage } = await askJson<Grouping>(
+            using,
+            'skills',
+            messages,
+            'skills',
+            SKILLS_SCHEMA,
+            signal,
+          )
+          // A verdict on the résumé is kept only if its quote is really there.
+          const result: SkillsResult = {
+            ...confirmed(answer, inputs.asked, resume),
+            ...inputs,
+            usage,
+          }
+          await saveAnalysis('skills', about, null, using.model, result)
+        },
+        { outlivesView: true },
       )
-      // A verdict on the résumé is kept only if its quote is really there.
-      const result: SkillsResult = {
-        ...confirmed(answer, inputs.asked, resume),
-        ...inputs,
-        usage,
-      }
-      await saveAnalysis(null, 'skills', null, model!.model, result)
       await show()
     } catch (cause) {
       error = String(cause)
-    } finally {
-      clearInterval(clock)
-      running = null
     }
   }
 
@@ -193,11 +199,11 @@
       <section class="compare">
         <div class="bar">
           <h2>{t('skills.compare')}</h2>
-          {#if running}
+          {#if request.running}
             <span class="small">
-              {t('analysis.waiting', { model: model?.model ?? '', seconds })}
+              {t('analysis.waiting', { model: model?.model ?? '', seconds: request.seconds })}
             </span>
-            <button onclick={() => running?.abort()}>{t('action.cancel')}</button>
+            <button onclick={() => request.cancel()}>{t('action.cancel')}</button>
           {:else if model && current.asked.length}
             <button class={saved && !stale ? '' : 'primary'} onclick={start}>
               {t(saved ? 'skills.rerun' : 'skills.run')}
@@ -209,7 +215,7 @@
             <span>{t('skills.cv')}</span>
             <select
               value={cv?.id}
-              disabled={running !== null}
+              disabled={request.running}
               onchange={(e) => pick(Number(e.currentTarget.value))}
             >
               {#each cvs as version (version.id)}
@@ -226,7 +232,7 @@
                 <input
                   type="checkbox"
                   checked={!excluded.has(check.applicationId)}
-                  disabled={running !== null}
+                  disabled={request.running}
                   onchange={(e) => choose(check.applicationId, e.currentTarget.checked)}
                 />
                 {names.get(check.applicationId)}

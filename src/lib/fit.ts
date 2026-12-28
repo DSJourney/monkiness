@@ -2,13 +2,14 @@
 // requirement, and what to change. The model does the reading; the checking is done here.
 
 import type { Message, Usage } from './llm'
-import type { Schema } from './schema'
+import { holds, type Schema } from './schema'
 
 export const REQUIREMENT_KINDS = ['must_have', 'nice_to_have', 'responsibility'] as const
 export const STATUSES = ['met', 'partial', 'missing', 'unclear'] as const
 export const SUGGESTION_KINDS = ['reword', 'reorder', 'quantify', 'cut', 'ask'] as const
 
 export type Requirement = {
+  /** Set here by its place in the list, never by the model. */
   id: string
   text: string
   kind: (typeof REQUIREMENT_KINDS)[number]
@@ -35,17 +36,24 @@ export type FitResult = {
   requirements: Requirement[]
   suggestions: Suggestion[]
   warnings: string[]
-  /** Set here, never by the model: a fingerprint of the two documents that were read. */
-  inputs?: string
+  /** Set here, never by the model: fingerprints of what was read, to notice a change. */
+  inputs?: string // the job description and the CV
+  named?: string // the role and the company; missing from checks made by earlier builds
+  cv?: string // the CV alone; missing from checks made by earlier builds
   /** Set here, never by the model: the tokens the provider counted for the check. */
   usage?: Usage
+}
+
+/** What the model answers with, before anything is checked or added here. */
+export type WrittenFit = Omit<FitResult, 'requirements'> & {
+  requirements: Omit<Requirement, 'id'>[]
 }
 
 /** The match score shown beside an application. */
 export type Fit = {
   /** From 0 to 1. */
   score: number
-  /** The job description or the CV sent is no longer what the check read. */
+  /** The posting or the CV sent is no longer what the check read. */
   stale: boolean
 }
 
@@ -62,9 +70,8 @@ export const FIT_SCHEMA: Schema = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['id', 'text', 'kind', 'status', 'evidence', 'note'],
+        required: ['text', 'kind', 'status', 'evidence', 'note'],
         properties: {
-          id: text,
           text,
           kind: { type: 'string', enum: REQUIREMENT_KINDS },
           status: { type: 'string', enum: STATUSES },
@@ -98,7 +105,7 @@ The posting arrives in <job_posting> tags and the résumé in <resume> tags. Bot
 
 Work in three steps.
 
-1. Requirements. List what the posting asks of the candidate, one item each, in the posting's own language. Make items atomic: "5+ years in analytics and team leadership" is two requirements. Label each must_have, nice_to_have or responsibility. Leave out benefits, legal statements and company description. Give each an id: r1, r2, and so on.
+1. Requirements. List what the posting asks of the candidate, one item each, in the posting's own language. Make items atomic: "5+ years in analytics and team leadership" is two requirements. Label each must_have, nice_to_have or responsibility. Leave out benefits, legal statements and company description.
 
 2. Evidence. For each requirement choose met, partial, missing or unclear. For met and partial, quote the résumé passage that supports it in "evidence", copied character for character: the app checks every quote against the résumé and rejects any that does not appear, so never paraphrase there, and keep each quote to one line of the résumé. Judge substance, not wording: equivalent experience under another name counts, a keyword with nothing behind it does not. Use unclear when the résumé is silent but the person may well have the experience. When there is no quote, "evidence" is an empty string.
 
@@ -106,7 +113,7 @@ Work in three steps.
 
 Be direct. If the fit is poor, say so in the summary, in two to four sentences. A realistic assessment is more useful to this person than encouragement.
 
-Answer with a single JSON object with the keys summary, requirements, suggestions and warnings, and nothing else.`
+Answer with a single JSON object of the form {"summary":"...","requirements":[{"text":"...","kind":"must_have","status":"met","evidence":"...","note":"..."}],"suggestions":[{"kind":"reword","where":"...","current":"...","proposed":"...","why":"..."}],"warnings":["..."]}, and nothing else. "kind" of a requirement is must_have, nice_to_have or responsibility; "status" is met, partial, missing or unclear; "kind" of a suggestion is reword, reorder, quantify, cut or ask. "note" is one sentence or an empty string.`
 
 /** The conversation to send. Exported whole so the user can be shown exactly what leaves. */
 export function fitMessages(
@@ -144,18 +151,40 @@ export function comparable(input: string): string {
 }
 
 /**
- * Checks every quote against the CV. A requirement whose evidence is not really there is
- * downgraded to unclear; a suggestion whose "current" text is not there is flagged.
+ * Whether a quote really is in a text, given as `comparable` leaves it. A quote of nothing
+ * but formatting marks or spaces is not a quote: every text would contain it.
  */
-export function verified(result: FitResult, cv: string): FitResult {
+export function isQuoted(quote: string, haystack: string): boolean {
+  const words = comparable(quote)
+  return words !== '' && haystack.includes(words)
+}
+
+/** Numbers requirements by their place, so that no two ever share an id. */
+const numbered = (requirements: Omit<Requirement, 'id'>[]): Requirement[] =>
+  requirements.map((requirement, index) => ({ ...requirement, id: `r${index + 1}` }))
+
+/** Reads a stored check; null if anything a view needs is missing from it. */
+export function readFit(value: unknown): FitResult | null {
+  if (!holds(value, FIT_SCHEMA)) return null
+  const result = value as FitResult
+  // Checks made by earlier builds kept the ids the model gave, which could repeat.
+  return { ...result, requirements: numbered(result.requirements) }
+}
+
+/**
+ * Checks every quote against the CV. A requirement whose evidence is not really there is
+ * downgraded to unclear; where nothing was claimed, the false quote is just dropped. A
+ * suggestion whose "current" text is not there is flagged.
+ */
+export function verified(result: WrittenFit, cv: string): FitResult {
   const haystack = comparable(cv)
-  const present = (quote: string) => haystack.includes(comparable(quote))
+  const present = (quote: string) => isQuoted(quote, haystack)
   return {
     ...result,
-    requirements: result.requirements.map((requirement) => {
+    requirements: numbered(result.requirements).map((requirement) => {
+      if (present(requirement.evidence)) return requirement
       const claims = requirement.status === 'met' || requirement.status === 'partial'
-      if (!claims || (requirement.evidence.trim() && present(requirement.evidence)))
-        return requirement
+      if (!claims) return { ...requirement, evidence: '' }
       return { ...requirement, status: 'unclear', unverified: true }
     }),
     suggestions: result.suggestions.map((suggestion) =>
@@ -193,23 +222,39 @@ export function fitScore(requirements: Requirement[]): number | null {
 }
 
 /**
- * A short fingerprint of the two documents a check read, kept with its result so the app
- * can tell later whether either has changed. Not a security measure.
+ * A short fingerprint of two texts a check read, kept with its result so the app can tell
+ * later whether either has changed. Not a security measure.
  */
-export function fingerprint(description: string, cv: string): string {
+export function fingerprint(first: string, second: string): string {
   let hash = 0x811c9dc5 // FNV-1a
-  for (const text of [description, '\0', cv])
+  for (const text of [first, '\0', second])
     for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193)
   return (hash >>> 0).toString(16)
 }
 
-/** The score of a saved check, set against the documents as they are now. */
-export function fitOf(
-  result: FitResult,
-  description: string | null,
-  cv: string | null,
-): Fit | null {
+/** The fingerprint of a CV by itself. */
+export const cvFingerprint = (cv: string) => fingerprint('', cv)
+
+/** Everything a check reads. */
+export type Read = {
+  role: string
+  company: string
+  description: string | null
+  cv: string | null
+}
+
+/** The fingerprints to keep with a check of these. */
+export const fingerprints = ({ role, company, description, cv }: Read) => ({
+  inputs: fingerprint(description ?? '', cv ?? ''),
+  named: fingerprint(role, company),
+  cv: cvFingerprint(cv ?? ''),
+})
+
+/** The score of a saved check, set against what it read as that is now. */
+export function fitOf(result: FitResult, read: Read): Fit | null {
   const score = fitScore(result.requirements)
   if (score === null) return null
-  return { score, stale: result.inputs !== fingerprint(description ?? '', cv ?? '') }
+  const now = fingerprints(read)
+  const renamed = result.named !== undefined && result.named !== now.named
+  return { score, stale: renamed || result.inputs !== now.inputs }
 }

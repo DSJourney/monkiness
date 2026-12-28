@@ -244,10 +244,7 @@
 
   {#key application.cv_id}
     <FitCheck
-      applicationId={application.id}
-      title={application.role}
-      company={application.company}
-      cvId={application.cv_id}
+      {application}
       {description}
       stale={application.fit?.stale ?? false}
       {onchange}

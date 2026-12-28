@@ -28,6 +28,7 @@ const application = (id: number, company: string, role: string, location: string
   salary_note: null,
   notes: null,
   cv_id: id === 1 ? 1 : null,
+  created_at: '2030-01-07T09:00:00Z',
 })
 
 const applications = [
@@ -162,13 +163,19 @@ const analyses: Stored[] = [
 // Job descriptions by application, so that one fetched or pasted in the preview shows.
 const descriptions = new Map([[1, description]])
 
-const fitChecks = () => analyses.filter((analysis) => analysis.kind === 'fit_llm')
+const fitChecks = () =>
+  analyses.flatMap((analysis) => {
+    const about = applications.find(({ id }) => id === analysis.application_id)
+    return analysis.kind === 'fit_llm' && about
+      ? [{ ...analysis, role: about.role, company: about.company }]
+      : []
+  })
 
 function rows(sql: string, params: unknown[]) {
   if (sql.includes('FROM interviews'))
     return [...interviews].reverse().map((item) => {
-      const { company, role } = applications.find(({ id }) => id === item.application_id)!
-      return { ...item, company, role }
+      const { company, role, created_at } = applications.find(({ id }) => id === item.application_id)!
+      return { ...item, company, role, application_created_at: created_at }
     })
   if (sql.includes('FROM analyses f') || sql.includes('application_id IS NOT NULL'))
     return fitChecks()
@@ -197,12 +204,12 @@ const fit = {
   summary:
     'A solid match on the analytical core, with one clear gap: the posting asks for Python and the résumé only shows R.',
   requirements: [
-    { id: 'r1', text: '5+ years in analytics or data science', kind: 'must_have', status: 'met', evidence: 'Senior Data Analyst', note: 'Seniority implies the years, though no dates are quoted.' },
-    { id: 'r2', text: 'Strong SQL', kind: 'must_have', status: 'met', evidence: 'SQL: Advanced (PostgreSQL)', note: '' },
-    { id: 'r3', text: 'Python or R', kind: 'must_have', status: 'partial', evidence: 'R: Advanced', note: 'R is covered; Python is not mentioned.' },
-    { id: 'r4', text: 'Comfortable presenting to senior stakeholders', kind: 'must_have', status: 'met', evidence: 'presented them to senior stakeholders', note: '' },
-    { id: 'r5', text: 'Mentor two junior analysts', kind: 'responsibility', status: 'met', evidence: 'Led a team of forty analysts', note: '' },
-    { id: 'r6', text: 'Run experiments with product managers', kind: 'responsibility', status: 'met', evidence: 'Ran experiments with product managers', note: '' },
+    { text: '5+ years in analytics or data science', kind: 'must_have', status: 'met', evidence: 'Senior Data Analyst', note: 'Seniority implies the years, though no dates are quoted.' },
+    { text: 'Strong SQL', kind: 'must_have', status: 'met', evidence: 'SQL: Advanced (PostgreSQL)', note: '' },
+    { text: 'Python or R', kind: 'must_have', status: 'partial', evidence: 'R: Advanced', note: 'R is covered; Python is not mentioned.' },
+    { text: 'Comfortable presenting to senior stakeholders', kind: 'must_have', status: 'met', evidence: 'presented them to senior stakeholders', note: '' },
+    { text: 'Mentor two junior analysts', kind: 'responsibility', status: 'met', evidence: 'Led a team of forty analysts', note: '' },
+    { text: 'Run experiments with product managers', kind: 'responsibility', status: 'met', evidence: 'Ran experiments with product managers', note: '' },
   ],
   suggestions: [
     { kind: 'ask', where: 'Computing skills', current: '', proposed: 'Have you used Python at work, even occasionally? If so, add it with one concrete example.', why: 'The posting names Python first.' },
@@ -323,12 +330,45 @@ const interviews: { id: number; application_id: unknown; model: unknown; content
 
 const sites = ['careers.example.com']
 
+/** Keeps the few changes the preview shows again: interviews, descriptions and analyses. */
+function run(sql: string, params: unknown[]) {
+  const done = { rows_affected: 1, last_insert_id: 0 }
+  if (sql.startsWith('INSERT INTO interviews')) {
+    const [application_id, model, content_json] = params
+    const id = interviews.length + 1
+    interviews.push({ id, application_id, model, content_json, created_at: new Date().toISOString() })
+    return { ...done, last_insert_id: id }
+  }
+  if (sql.startsWith('UPDATE interviews'))
+    interviews.find(({ id }) => id === params[1])!.content_json = params[0]
+  if (sql.startsWith('DELETE FROM interviews'))
+    interviews.splice(interviews.findIndex(({ id }) => id === params[0]), 1)
+  if (sql.includes("SELECT 'jd'")) descriptions.set(Number(params[0]), String(params[2]))
+  if (sql.includes('INTO analyses')) {
+    const [application_id, kind] = params as [number | null, string]
+    const index = analyses.findIndex(
+      (analysis) => analysis.application_id === application_id && analysis.kind === kind,
+    )
+    analyses.splice(index < 0 ? analyses.length : index, 1, {
+      application_id,
+      kind,
+      model: String(params[3]),
+      created_at: new Date().toISOString(),
+      result_json: String(params[4]),
+      description,
+      cv,
+    })
+  }
+  return done
+}
+
 mockWindows('main')
 mockIPC((command, payload) => {
-  const { sql, params, purpose, body, site, url } = (payload ?? {}) as {
+  const { sql, params, statements, purpose, body, site, url } = (payload ?? {}) as {
     url?: string
     sql?: string
     params?: unknown[]
+    statements?: { sql: string; params: unknown[] }[]
     purpose?: string
     site?: string
     body?: { messages: { content: string }[] }
@@ -355,42 +395,15 @@ mockIPC((command, payload) => {
   }
   if (command === 'page_fetch')
     return new Promise((resolve) =>
-      setTimeout(() => resolve({ html: url?.includes('plain') ? plainPage : careerPage }), 800),
+      setTimeout(() => resolve({ url, html: url?.includes('plain') ? plainPage : careerPage }), 800),
     )
   if (command === 'page_sites') return [...sites]
   if (command === 'page_forget') return void sites.splice(sites.indexOf(site ?? ''), 1)
   if (command === 'outbound_log')
     return [{ at: Math.floor(Date.now() / 1000) - 120, service: 'page', purpose: 'posting', host: 'careers.example.com', bytes_sent: 52, outcome: 'ok' }, { at: Math.floor(Date.now() / 1000) - 600, service: 'llm', purpose: 'fit', host: 'api.mistral.ai', bytes_sent: 6200, outcome: 'ok' }]
-  if (command === 'db_execute') {
-    if (sql?.startsWith('INSERT INTO interviews')) {
-      const [application_id, model, content_json] = params ?? []
-      const id = interviews.length + 1
-      interviews.push({ id, application_id, model, content_json, created_at: new Date().toISOString() })
-      return { rows_affected: 1, last_insert_id: id }
-    }
-    if (sql?.startsWith('UPDATE interviews'))
-      interviews.find(({ id }) => id === params?.[1])!.content_json = params?.[0]
-    if (sql?.startsWith('DELETE FROM interviews'))
-      interviews.splice(interviews.findIndex(({ id }) => id === params?.[0]), 1)
-    if (sql?.includes("INTO documents (kind, application_id, title, text) VALUES ('jd'"))
-      descriptions.set(Number(params?.[0]), String(params?.[2]))
-    if (sql?.includes('INTO analyses')) {
-      const [application_id, kind] = params as [number | null, string]
-      const index = analyses.findIndex(
-        (analysis) => analysis.application_id === application_id && analysis.kind === kind,
-      )
-      analyses.splice(index < 0 ? analyses.length : index, 1, {
-        application_id,
-        kind,
-        model: String(params?.[3]),
-        created_at: new Date().toISOString(),
-        result_json: String(params?.[4]),
-        description,
-        cv,
-      })
-    }
-    return { rows_affected: 0, last_insert_id: 0 }
-  }
+  if (command === 'db_execute') return run(sql ?? '', params ?? [])
+  if (command === 'db_execute_all')
+    return statements?.map((statement) => run(statement.sql, statement.params))
   return null
 })
 

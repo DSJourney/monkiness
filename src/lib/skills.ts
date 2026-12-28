@@ -5,9 +5,9 @@
 // model judges it against that résumé and must quote it, and the quote is checked here.
 // Which requirements exist, the counting and the ranking are done here.
 
-import { comparable, fingerprint, type Requirement } from './fit'
+import { comparable, cvFingerprint, isQuoted, REQUIREMENT_KINDS, type Requirement } from './fit'
 import type { Message, Usage } from './llm'
-import type { Schema } from './schema'
+import { holds, type Schema } from './schema'
 
 /** One requirement from an application's fit check. */
 export type Asked = {
@@ -18,7 +18,7 @@ export type Asked = {
   kind: Requirement['kind']
   /**
    * Whether the fit check found it met. Partly met and unclear count as not. Null when that
-   * check was made against another résumé than the chosen one: the model is asked instead.
+   * check does not speak for the chosen résumé: the model is asked instead.
    */
   met: boolean | null
 }
@@ -84,26 +84,65 @@ export const SKILLS_SCHEMA: Schema = {
   },
 }
 
-export type Check = { applicationId: number; cvId: number | null; requirements: Requirement[] }
+const ASKED: Schema = {
+  type: 'array',
+  items: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['ref', 'applicationId', 'text', 'kind'],
+    properties: {
+      ref: { type: 'string' },
+      applicationId: { type: 'integer' },
+      text: { type: 'string' },
+      kind: { type: 'string', enum: REQUIREMENT_KINDS },
+    },
+  },
+}
+
+/** Reads a stored ranking; null if anything the view needs is missing from it. */
+export function readSkills(value: unknown): SkillsResult | null {
+  const result = value as SkillsResult | null
+  // Rankings by an earlier build have no "covered": no requirement was left to the model.
+  const sound = holds({ covered: [], ...result }, SKILLS_SCHEMA) && holds(result?.asked, ASKED)
+  return sound ? result : null
+}
+
+export type Check = {
+  applicationId: number
+  cvId: number | null
+  /** The fingerprint of the résumé text it read; missing from checks made by earlier builds. */
+  cv?: string
+  requirements: Requirement[]
+}
+
+type Resume = { id: number; text: string }
+
+/**
+ * Whether a check's verdicts hold for a résumé: it was made against that version, and the
+ * text has not been edited since. Where the text was not noted, the version has to do.
+ */
+export const speaksFor = (check: Check, cv: Resume) =>
+  check.cvId === cv.id && (check.cv === undefined || check.cv === cvFingerprint(cv.text))
 
 /**
  * Every requirement from each application's latest fit check, in a stable order. A check
- * made against the chosen résumé keeps its verdicts; with no résumé chosen, every check does.
+ * that speaks for the chosen résumé keeps its verdicts; with none chosen, every check does.
  */
-export function inputsOf(checks: Check[], cv: { id: number; text: string } | null): Inputs {
+export function inputsOf(checks: Check[], cv: Resume | null): Inputs {
   const asked = [...checks]
     .sort((a, b) => a.applicationId - b.applicationId)
-    .flatMap(({ applicationId, cvId, requirements }) =>
-      requirements.map(({ text, kind, status }) => ({
-        applicationId,
+    .flatMap((check) => {
+      const speaks = !cv || speaksFor(check, cv)
+      return check.requirements.map(({ text, kind, status }) => ({
+        applicationId: check.applicationId,
         text: text.replace(/\s+/g, ' ').trim(),
         kind,
-        met: !cv || cvId === cv.id ? status === 'met' : null,
-      })),
-    )
+        met: speaks ? status === 'met' : null,
+      }))
+    })
     .map((item, index) => ({ ref: `r${index + 1}`, ...item }))
   const judged = cv && asked.some((item) => item.met === null)
-  return { asked, checked: checks.length, ...(judged ? { cv: fingerprint('', cv.text) } : {}) }
+  return { asked, checked: checks.length, ...(judged ? { cv: cvFingerprint(cv.text) } : {}) }
 }
 
 export const sameInputs = (a: Inputs, b: Inputs) =>
@@ -165,7 +204,7 @@ export function confirmed(answer: Grouping, asked: Asked[], cv: string): Groupin
     ...answer,
     covered: answer.covered.filter(
       ({ requirement, evidence }) =>
-        open.has(requirement) && evidence.trim() && haystack.includes(comparable(evidence)),
+        open.has(requirement) && isQuoted(evidence, haystack),
     ),
   }
 }
@@ -209,7 +248,17 @@ export function rankSkills({
   const unused = new Map(
     asked.map((item) => [item.ref, { ...item, met: item.met ?? shown.has(item.ref) }]),
   )
-  const ranked = skills
+  // Two groups under one name are one skill, and would otherwise be counted apart.
+  const groups = new Map<string, Grouping['skills'][number]>()
+  for (const { name, requirements } of skills) {
+    const key = name.trim().toLowerCase()
+    const same = groups.get(key)
+    groups.set(key, {
+      name: same?.name ?? name.trim(),
+      requirements: [...(same?.requirements ?? []), ...requirements],
+    })
+  }
+  const ranked = [...groups.values()]
     .map(({ name, requirements }): RankedSkill => {
       const own = requirements.flatMap((ref) => {
         const item = unused.get(ref)
