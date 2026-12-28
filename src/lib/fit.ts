@@ -2,7 +2,7 @@
 // requirement, and what to change. The model does the reading; the checking is done here.
 
 import type { Message, Usage } from './llm'
-import type { Schema } from './schema'
+import { holds, type Schema } from './schema'
 
 export const REQUIREMENT_KINDS = ['must_have', 'nice_to_have', 'responsibility'] as const
 export const STATUSES = ['met', 'partial', 'missing', 'unclear'] as const
@@ -163,12 +163,12 @@ export function isQuoted(quote: string, haystack: string): boolean {
 const numbered = (requirements: Omit<Requirement, 'id'>[]): Requirement[] =>
   requirements.map((requirement, index) => ({ ...requirement, id: `r${index + 1}` }))
 
-/** Reads a stored check; null if it is not one. */
+/** Reads a stored check; null if anything a view needs is missing from it. */
 export function readFit(value: unknown): FitResult | null {
-  const result = value as FitResult | null
-  const sound = [result?.requirements, result?.suggestions, result?.warnings].every(Array.isArray)
+  if (!holds(value, FIT_SCHEMA)) return null
+  const result = value as FitResult
   // Checks made by earlier builds kept the ids the model gave, which could repeat.
-  return result && sound ? { ...result, requirements: numbered(result.requirements) } : null
+  return { ...result, requirements: numbered(result.requirements) }
 }
 
 /**

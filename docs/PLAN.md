@@ -202,7 +202,7 @@ Done when: the column sorts, is blank without a check, and greys out after the d
 
 Across everything applied for, what keeps coming up that the CV does not show. The example that prompted it: ten applications, eight asking for cloud skills the CV lacks, so cloud skills should top the list.
 
-- **Input.** From the latest fit check of every application: the requirements marked missing, partly met or unclear. Only the requirement texts are used. They come from the postings, so the CV is not sent again. (Later changes, recorded in the phase 3 notes: met requirements go too, the applications can be chosen, and a chosen CV is sent when a fit check was made with a different one.)
+- **Input.** From the latest fit check of every application: the requirements marked missing, partly met or unclear. Only the requirement texts are used, not the CV. (The model that worded them had read the CV, so they can repeat something from it; the confirmation shows them as they are sent.) (Later changes, recorded in the phase 3 notes: met requirements go too, the applications can be chosen, and a chosen CV is sent when a fit check was made with a different one.)
 - **Grouping.** One model request sorts those requirements into named skills, so that "AWS", "experience with GCP or Azure" and "cloud infrastructure" land together. The answer lists, for each skill, which requirements belong to it, by reference.
 - **Counting, done by the app.** Every reference is checked to exist. Then, for each skill, the app counts the distinct applications that ask for it, with a must-have counting 1 and a nice-to-have or a responsibility 0.5. An application counts once per skill, at its highest weight. The ranking is that count, not the model's opinion.
 - **Shown as.** A ranked list: the skill, "8 of 10 applications", the applications by name, and the postings' own wording. The top few can each get a short "where to start" note from a second, optional request.
@@ -218,7 +218,7 @@ Done when: on fixtures with a known repeated gap, that gap ranks first with the 
 Practice for one application, on the requirements its posting lists. The owner's idea (2026-12-16): tick what to be asked about, get an exam of multiple-choice and open questions, answer by typing or dictating.
 
 - **Where.** A view of its own in the left panel, "Mock interviews": a new one is set up at the top, for any application that has a fit check, and every earlier one is listed below, whichever application it was for. The interview being sat or reviewed takes the whole view. The panel of an application opens the view with that application chosen.
-- **Input.** The requirements from the latest fit check of the application, gaps first, at most five at a time, a difficulty (warm-up, as in an interview, or demanding) and, if the owner writes any, notes for the interviewer, such as what to dwell on. Only the role, the difficulty, the ticked requirement texts and those notes are sent; no CV and no company name. The notes travel as a part of their own, shown in the confirmation and kept with the interview. The built-in instructions cannot be edited: they carry the form of the answer the app depends on and the safeguards.
+- **Input.** The requirements from the latest fit check of the application, gaps first, at most five at a time, a difficulty (warm-up, as in an interview, or demanding) and, if the owner writes any, notes for the interviewer, such as what to dwell on. Only the role, the difficulty, the ticked requirement texts and those notes are sent; no CV and no company name, though a requirement text can repeat something from the CV, which the model that worded it had read. The notes travel as a part of their own, shown in the confirmation and kept with the interview. The built-in instructions cannot be edited: they carry the form of the answer the app depends on and the safeguards.
 - **Questions.** One model request writes two questions per requirement: one closed and one open where there is knowledge to test, two open ones where it is about experience. A closed question has one right option or, as "select all that apply", two or three. The answer key, and the criteria an open answer will be marked by, are written at this point, before anything is answered. The app drops a question about a requirement nobody asked for, a closed one whose right options are not among its distinct options or are all of them, and an open one without criteria. It shuffles the options, so it also drops a question with an option that only makes sense in place, such as "all of the above".
 - **Answering.** Every change is saved, so an interview can be left and continued. Dictation is the operating system's own, with a note in the view that macOS may send speech to Apple, depending on the Mac and shown in its Keyboard settings. The app records no audio.
 - **Marking.** The app marks closed questions: a point only for exactly the right options. Open answers go to the model, after the usual confirmation, either one at a time while answering or all those still unmarked when the interview is finished; with none to mark, nothing is sent. For each criterion the model must quote the answer, and the app counts the point only if the quote is there. A mark belongs to the text it was made for: once the answer is rewritten the mark stays in view to work from but no longer counts, and the answer can be marked again. The number of markings is kept and shown, so a first try can be told from a reworked one. The score is the average over the questions, a blank one counting as nothing, and shows only once the interview is finished.
@@ -648,13 +648,33 @@ A second model reviewed the code. Its findings were checked against the source b
 | 10 Adding an application was several commits | **Accepted.** One transaction |
 | 11 Cancelling stopped working once headers arrived | **Accepted** |
 | 12 Formatting marks counted as a quote | **Accepted** |
-| 13 Model-written requirement text is reused in later requests | **Mostly declined.** The user sees that text before it is sent, the model has no tools, and its answers are checked. Asking for a source passage beside each requirement can be added if a bad case turns up. The label that called it the postings' own words is corrected |
+| 13 Model-written requirement text is reused in later requests | **Mostly declined.** The user sees that text before it is sent and the model has no tools. (Its quotes are checked, but not this text itself.) Asking for a source passage beside each requirement can be added if a bad case turns up. The label that called it the postings' own words is corrected |
 | 14 Repeated ids or names broke a view | **Accepted.** Ids are given by the app; groups with one name are merged |
 | 15 One unknown reference moved feedback to another answer | **Accepted**, except that where no reference matches at all and the counts agree, the order asked is still used, which is what a real model needed |
 | 16 Staleness missed the role, the company and an edited résumé | **Accepted.** Checks made before this keep their score and are compared on what they noted. Skills and Interviews do not yet flag an out-of-date fit check |
 | 17 The log could hold response text and miss entries | **Accepted.** The log keeps the app's own words and the status only, and a request that cannot be logged is not sent |
 | 18 Blank options, blank cuts | **Accepted**, without enforcing how many options or criteria a question has: a usable question is better kept |
 | 19 README and self-test claimed too much | **Accepted.** The window is also kept from navigating away, which the content policy does not prevent |
+
+### Second round
+
+The same reviewer went over the result (commit 91baeef) and raised nine points. All held up.
+
+| Point | Outcome |
+|---|---|
+| 1 A late result could still enter a restored older copy, where numbers and creation times match (finding 4) | **Accepted.** Data cannot be imported while an answer or a page is on its way, and no other view opens during an import |
+| 2 A log that opens but cannot be written let requests through (17) | **Accepted.** A request is written down before it is sent, and how it ended is added after. One cut off by a crash stays in the log without a result |
+| 3 A failed import copied the backup over an intact file (5) | **Accepted.** A file that was not replaced is only opened again; one that was is replaced by a staged copy of the backup |
+| 4 CSV and original-file saves could replace the app's own files | **Accepted.** Every save goes through one function, which refuses to replace any file in the app's data folder |
+| 5 Partly damaged records still broke a view (9) | **Accepted.** Stored fit checks, rankings and interviews are checked for all that the views read. Those that fail are left out, without a count on screen |
+| 6 A failed change at the same host replaced the key in use (2) | **Accepted.** A new key is stored beside the old one, which goes only once the change is saved |
+| 7 The confirmation did not say that a correction also sends the model's own answer back (1) | **Accepted** as wording. The automatic correction stays |
+| 8 Marks taken in the order asked could be in another order (15) | **Accepted in part.** The order is still used, but not if a mark quotes another answer than the one it would go to |
+| 9 The interview hint promised that nothing from the résumé is sent (13) | **Accepted.** The hint now says that the wording of a requirement may repeat something. This matters most where the fit check ran on this computer and the next request goes to a hosted model |
+
+Asking for a source passage beside each requirement (13) stays deferred, now by agreement.
+
+### Beyond the reviews
 
 Found while checking, and not in the review: a fit check or a fetched posting that finished after the user had opened another application was saved for **that** application. Both now keep to the one they were started on.
 

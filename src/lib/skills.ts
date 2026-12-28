@@ -5,9 +5,9 @@
 // model judges it against that résumé and must quote it, and the quote is checked here.
 // Which requirements exist, the counting and the ranking are done here.
 
-import { comparable, cvFingerprint, isQuoted, type Requirement } from './fit'
+import { comparable, cvFingerprint, isQuoted, REQUIREMENT_KINDS, type Requirement } from './fit'
 import type { Message, Usage } from './llm'
-import type { Schema } from './schema'
+import { holds, type Schema } from './schema'
 
 /** One requirement from an application's fit check. */
 export type Asked = {
@@ -82,6 +82,29 @@ export const SKILLS_SCHEMA: Schema = {
       },
     },
   },
+}
+
+const ASKED: Schema = {
+  type: 'array',
+  items: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['ref', 'applicationId', 'text', 'kind'],
+    properties: {
+      ref: { type: 'string' },
+      applicationId: { type: 'integer' },
+      text: { type: 'string' },
+      kind: { type: 'string', enum: REQUIREMENT_KINDS },
+    },
+  },
+}
+
+/** Reads a stored ranking; null if anything the view needs is missing from it. */
+export function readSkills(value: unknown): SkillsResult | null {
+  const result = value as SkillsResult | null
+  // Rankings by an earlier build have no "covered": no requirement was left to the model.
+  const sound = holds({ covered: [], ...result }, SKILLS_SCHEMA) && holds(result?.asked, ASKED)
+  return sound ? result : null
 }
 
 export type Check = {

@@ -2,7 +2,7 @@
 //! of its own; every request it wants goes through here, where it is checked against the
 //! policy the user approved, sent, and written to the log.
 
-use crate::policy::{self, Llm, LogEntry, Store};
+use crate::policy::{self, Llm, Store};
 use reqwest::Url;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use serde::{Deserialize, Serialize};
@@ -256,8 +256,14 @@ impl Egress {
         let own_account = policy::key_account(&host);
         let (key_saved, key_account) = match (key, same_host) {
             (Some(key), _) => {
-                self.keys.save(&own_account, key)?;
-                (true, own_account)
+                // Beside the key in use, never over it: that one is still needed if the
+                // change fails.
+                let account = match same_host {
+                    Some(llm) if llm.key_account == own_account => format!("{own_account}:2"),
+                    _ => own_account,
+                };
+                self.keys.save(&account, key)?;
+                (true, account)
             }
             (None, Some(llm)) => (llm.key_saved, llm.key_account.clone()),
             // A key is only ever sent to the host it was entered for.
@@ -280,7 +286,7 @@ impl Egress {
             if let Some(llm) = retired {
                 let _ = self.keys.forget(&llm.key_account);
             }
-        } else if key.is_some() && previous.is_none_or(|llm| llm.key_account != key_account) {
+        } else if key.is_some() {
             let _ = self.keys.forget(&key_account);
         }
         updated
@@ -317,20 +323,16 @@ impl Egress {
         if !store.get().sites.contains(&site) {
             return Err(format!("{site} is not a website you have allowed."));
         }
-        store.can_record()?;
+        let logged = store.begin("page", purpose, &site, url.as_str().len())?;
         let outcome = self.get_page(url).await;
-        store.record(&LogEntry {
-            at: policy::now(),
-            service: "page".into(),
-            purpose: purpose.into(),
-            host: site,
-            bytes_sent: url.as_str().len(),
-            outcome: match &outcome {
+        store.end(
+            logged,
+            match &outcome {
                 Ok(Fetched::Page(_)) => "ok".into(),
                 Ok(Fetched::Redirect(_)) => "redirected".into(),
                 Err(reason) => reason.chars().take(200).collect(),
             },
-        });
+        );
         outcome
     }
 
@@ -453,11 +455,10 @@ impl Egress {
         } else if !local {
             return Err("No API key is saved. Add it in Settings.".into());
         }
-        store.can_record()?;
+        let logged = store.begin("llm", &purpose, &host, payload.len())?;
 
         let (stop, stopped) = oneshot::channel();
         self.running.lock().unwrap().insert(id.clone(), stop);
-        let bytes_sent = payload.len();
         // Cancelling holds until the last byte of the answer is in, not just its headers.
         let outcome = tokio::select! {
             outcome = answer(request.body(payload)) => outcome,
@@ -465,17 +466,13 @@ impl Egress {
         };
         self.running.lock().unwrap().remove(&id);
 
-        store.record(&LogEntry {
-            at: policy::now(),
-            service: "llm".into(),
-            purpose,
-            host,
-            bytes_sent,
-            outcome: match &outcome {
+        store.end(
+            logged,
+            match &outcome {
                 Ok(_) => "ok".into(),
                 Err(failure) => failure.logged.clone(),
             },
-        });
+        );
         outcome.map_err(|failure| failure.told)
     }
 }
@@ -747,6 +744,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn nothing_is_sent_when_the_log_opens_but_cannot_be_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let (address, received) = server("200 OK", "{}", Duration::ZERO).await;
+        let mut store = approved(dir.path(), &address);
+        store.fill_log();
+        let error = Egress::new(false)
+            .unwrap()
+            .chat(
+                &store,
+                "1".into(),
+                "fit".into(),
+                shown(&address),
+                question(),
+            )
+            .await
+            .unwrap_err();
+        assert!(error.contains("nothing was sent"), "{error}");
+        // The server is still waiting for its first request.
+        let wait = tokio::time::timeout(Duration::from_millis(200), received);
+        assert!(wait.await.is_err());
+    }
+
+    #[tokio::test]
     async fn a_request_can_be_cancelled_while_the_answer_is_arriving() {
         let dir = tempfile::tempdir().unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -818,16 +838,25 @@ mod tests {
         egress.adopt(&store, FIRST, "m", Some("first-key")).unwrap();
 
         // A folder where the new policy would be written: the update cannot succeed.
-        std::fs::create_dir(dir.path().join("policy.json.new")).unwrap();
-        assert!(
-            egress
-                .adopt(&store, SECOND, "m", Some("second-key"))
-                .is_err()
-        );
-        let llm = store.get().llm.unwrap();
-        assert_eq!(llm.base_url, FIRST);
-        assert_eq!(keys.read(&llm.key_account).unwrap().unwrap(), "first-key");
-        assert_eq!(keys.0.lock().unwrap().len(), 1);
+        let blocked = dir.path().join("policy.json.new");
+        std::fs::create_dir(&blocked).unwrap();
+        // Another host, and the same one with a new key.
+        for host in [SECOND, FIRST] {
+            assert!(egress.adopt(&store, host, "n", Some("second-key")).is_err());
+            let llm = store.get().llm.unwrap();
+            assert_eq!((llm.base_url.as_str(), llm.model.as_str()), (FIRST, "m"));
+            assert_eq!(keys.read(&llm.key_account).unwrap().unwrap(), "first-key");
+            assert_eq!(keys.0.lock().unwrap().len(), 1);
+        }
+
+        // Once it can be written, each new key takes the place of the one before.
+        std::fs::remove_dir(&blocked).unwrap();
+        for key in ["second-key", "third-key", "fourth-key"] {
+            egress.adopt(&store, FIRST, "m", Some(key)).unwrap();
+            let llm = store.get().llm.unwrap();
+            assert_eq!(keys.read(&llm.key_account).unwrap().unwrap(), key);
+            assert_eq!(keys.0.lock().unwrap().len(), 1);
+        }
     }
 
     #[test]

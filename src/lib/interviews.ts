@@ -1,6 +1,6 @@
 import type { Subject } from './analyses'
 import { execute, query } from './db'
-import type { Interview } from './interview'
+import { readInterview, type Interview } from './interview'
 import { t } from './text'
 
 export type StoredInterview = {
@@ -23,16 +23,15 @@ export async function listInterviews(): Promise<StoredInterview[]> {
      FROM interviews i JOIN applications a ON a.id = i.application_id ORDER BY i.id DESC`,
   )
   return rows.flatMap(({ content_json, ...row }) => {
-    const content = readInterview(content_json)
+    const content = parsed(content_json)
     return content ? [{ ...row, content }] : []
   })
 }
 
 /** A stored interview, or null if the record is damaged: the others are still listed. */
-function readInterview(json: string): Interview | null {
+function parsed(json: string): Interview | null {
   try {
-    const content = JSON.parse(json) as Interview | null
-    return Array.isArray(content?.questions) ? content : null
+    return readInterview(JSON.parse(json))
   } catch {
     return null
   }

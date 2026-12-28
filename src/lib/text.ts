@@ -171,7 +171,7 @@ const en = {
   'fit.rerun': 'Run again',
   'send.title': 'Send this to {host}?',
   'send.body':
-    'Everything below leaves your computer and is handled under the provider\u2019s own terms. If the answer comes back in a form the app cannot read, the same text goes to the same model again, with a note on what was wrong: at most three requests in all.',
+    'Everything below leaves your computer and is handled under the provider\u2019s own terms. If the answer comes back in a form the app cannot read, the same text goes to the same model again, with that answer and a note on what was wrong: at most three requests in all.',
   'send.send': 'Send',
   'send.content': 'What is sent',
   'send.instructions': 'The instructions sent with it',
@@ -233,7 +233,7 @@ const en = {
   'interview.all': 'All interviews',
   'interview.choose': 'What do you want to be asked about?',
   'interview.chooseHint':
-    'Up to {max} requirements, two questions each. Your gaps come first. Only the role, the difficulty, the requirements you tick and your notes are used to write the questions, not your résumé',
+    'Up to {max} requirements, two questions each. Your gaps come first. Only the role, the difficulty, the requirements you tick and your notes are used to write the questions. Your résumé is not sent, but the model that worded the requirements had read it, so check that they repeat nothing private',
   'interview.level': 'Difficulty',
   'interview.level.easy': 'Warm-up',
   'interview.level.standard': 'As in an interview',
@@ -416,6 +416,8 @@ const en = {
   'data.location': 'Everything is stored in one file on this computer',
   'data.export': 'Export…',
   'data.import': 'Import…',
+  'data.waiting': 'An answer or a page is still on its way and will be saved here. Import once it is in',
+  'data.importing': 'Finish the import first',
   'data.exported': 'Exported to {path}',
   'data.imported': 'Import complete. The previous data was backed up to {backup}',
 } as const

@@ -5,6 +5,7 @@ import {
   confirmed,
   inputsOf,
   rankSkills,
+  readSkills,
   sameInputs,
   SKILLS_SCHEMA,
   skillsMessages,
@@ -212,4 +213,14 @@ test('the schema accepts a grouping and rejects one without references', () => {
   expect(problems({ skills: [{ name: 'Python' }], covered: [] }, SKILLS_SCHEMA)).toHaveLength(1)
   const quoted = { ...good, covered: [{ requirement: 'r2' }] }
   expect(problems(quoted, SKILLS_SCHEMA)).toHaveLength(1)
+})
+
+test('a stored ranking is read if it is whole, also one from before "covered" was kept', () => {
+  const asked = [{ ref: 'r1', applicationId: 1, text: 'SQL', kind: 'must_have', met: true }]
+  const old = { skills: [{ name: 'SQL', requirements: ['r1'] }], asked, checked: 1 }
+  expect(readSkills(old)).toEqual(old)
+  expect(readSkills({ ...old, covered: [] })).toEqual({ ...old, covered: [] })
+  expect(readSkills({ ...old, asked: [{ ...asked[0], kind: undefined }] })).toBeNull()
+  expect(readSkills({ ...old, skills: [{ name: 'SQL' }] })).toBeNull()
+  expect(readSkills(null)).toBeNull()
 })

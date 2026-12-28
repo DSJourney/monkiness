@@ -73,3 +73,41 @@ test('nothing is sent once a request has been cancelled, not even a correction',
   await expect(askJson(MODEL, 'test', [], 'answer', SCHEMA, controller.signal)).rejects.toThrow()
   expect(sent).toBe(1)
 })
+
+/** Collects the conversations sent; `answer` gives each one's reply or throws its error. */
+function recorded(answer: (sent: number) => string) {
+  const conversations: { role: string; content: string }[][] = []
+  mockIPC((command, payload) => {
+    if (command !== 'llm_request') return null
+    const { approved, body } = payload as { approved: unknown; body: { messages: never[] } }
+    expect(approved).toEqual(MODEL)
+    conversations.push(body.messages)
+    return { choices: [{ message: { content: answer(conversations.length) } }] }
+  })
+  return conversations
+}
+
+test('a correction adds the answer and what was wrong with it, and nothing else', async () => {
+  const conversations = recorded((sent) => (sent === 1 ? '{"ok":1}' : '{"ok":"yes"}'))
+  const asked = [{ role: 'user' as const, content: 'What the user was shown' }]
+  await askJson(MODEL, 'test', asked, 'answer', SCHEMA)
+  const [first, second] = conversations
+  expect(first).toEqual(asked)
+  expect(second.slice(0, 2)).toEqual([...asked, { role: 'assistant', content: '{"ok":1}' }])
+  expect(second).toHaveLength(3)
+  expect(second[2].content).toContain('answer.ok should be text')
+})
+
+test('only the status decides whether another format is tried, not what the provider wrote', async () => {
+  const refusing = (status: string) =>
+    recorded((sent) => {
+      if (sent === 1) throw new Error(`Refused. (The service answered ${status})`)
+      return '{"ok":"yes"}'
+    })
+  const refused = refusing('400 Bad Request. No schemas')
+  await askJson(MODEL, 'test', [], 'answer', SCHEMA)
+  expect(refused).toHaveLength(2)
+  const failed = refusing('500 Error. It (The service answered 400 before) failed')
+  await expect(askJson(MODEL, 'test', [], 'answer', SCHEMA)).rejects.toThrow('500')
+  expect(failed).toHaveLength(1)
+})

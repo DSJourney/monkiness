@@ -3,6 +3,25 @@
 
 import { onDestroy } from 'svelte'
 
+let waits = $state(0)
+
+/**
+ * Whether an answer is still being waited for that will be saved when it comes in. All data
+ * must not be replaced meanwhile: an older copy holds the same applications, and nothing
+ * would show that the answer was about the data that is gone.
+ */
+export const isWaiting = () => waits > 0
+
+/** Does work that counts as waiting, from the first request to the last thing saved. */
+export async function whileWaiting<Result>(work: () => Promise<Result>): Promise<Result> {
+  waits += 1
+  try {
+    return await work()
+  } finally {
+    waits -= 1
+  }
+}
+
 /** To be called while a view is set up. */
 export function modelRequest() {
   let current = $state<AbortController | null>(null)
@@ -40,7 +59,7 @@ export function modelRequest() {
       seconds = 0
       const clock = setInterval(() => (seconds += 1), 1000)
       try {
-        const result = await work(own.signal)
+        const result = await whileWaiting(() => work(own.signal))
         // Cancelled as the answer came in: it is still not wanted.
         if (own.signal.aborted) throw new Error('Cancelled.')
         return result

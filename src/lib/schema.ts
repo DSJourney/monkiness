@@ -13,8 +13,11 @@ export type Schema =
       description?: string
     }
 
-/** Everything wrong with `value`, as readable sentences; empty when it fits the schema. */
-export function problems(value: unknown, schema: Schema, at = 'answer'): string[] {
+/**
+ * Everything wrong with `value`, as readable sentences; empty when it fits the schema. A
+ * stored record may hold more than the model wrote, so there `extra` fields are no problem.
+ */
+export function problems(value: unknown, schema: Schema, at = 'answer', extra = false): string[] {
   if (schema.type === 'string') {
     if (typeof value !== 'string') return [`${at} should be text`]
     if (schema.enum && !schema.enum.includes(value))
@@ -25,7 +28,7 @@ export function problems(value: unknown, schema: Schema, at = 'answer'): string[
     return Number.isInteger(value) ? [] : [`${at} should be a whole number`]
   if (schema.type === 'array') {
     if (!Array.isArray(value)) return [`${at} should be a list`]
-    return value.flatMap((item, index) => problems(item, schema.items, `${at}[${index}]`))
+    return value.flatMap((item, index) => problems(item, schema.items, `${at}[${index}]`, extra))
   }
   if (typeof value !== 'object' || value === null || Array.isArray(value))
     return [`${at} should be an object`]
@@ -33,10 +36,14 @@ export function problems(value: unknown, schema: Schema, at = 'answer'): string[
   return [
     ...schema.required.filter((key) => !(key in fields)).map((key) => `${at}.${key} is missing`),
     ...Object.keys(fields)
-      .filter((key) => !(key in schema.properties))
+      .filter((key) => !extra && !(key in schema.properties))
       .map((key) => `${at}.${key} is not expected`),
     ...Object.entries(schema.properties).flatMap(([key, inner]) =>
-      key in fields ? problems(fields[key], inner, `${at}.${key}`) : [],
+      key in fields ? problems(fields[key], inner, `${at}.${key}`, extra) : [],
     ),
   ]
 }
+
+/** Whether a stored record has everything the views read, whatever else is in it. */
+export const holds = (value: unknown, schema: Schema) =>
+  problems(value, schema, 'record', true).length === 0

@@ -6,6 +6,8 @@
 
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs::File;
 use std::io::Write;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
@@ -59,10 +61,34 @@ pub struct LogEntry {
     pub outcome: String,
 }
 
+/// What a request is logged with before it goes out. It stays that way if the app is closed
+/// or the computer stops before the request has ended.
+const NO_OUTCOME: &str = "Started. No result recorded";
+
+/// A line of the log written before a request goes out.
+#[derive(Serialize, Deserialize)]
+struct Started {
+    id: u64,
+    #[serde(flatten)]
+    entry: LogEntry,
+}
+
+/// A line written once that request has ended.
+#[derive(Serialize, Deserialize)]
+struct Ended {
+    id: u64,
+    outcome: String,
+}
+
 pub struct Store {
     policy_path: PathBuf,
     log_path: PathBuf,
     policy: Mutex<Policy>,
+    open_log: fn(&Path) -> std::io::Result<File>,
+}
+
+fn open_to_append(path: &Path) -> std::io::Result<File> {
+    File::options().create(true).append(true).open(path)
 }
 
 impl Store {
@@ -78,6 +104,7 @@ impl Store {
             policy_path,
             log_path: dir.join(format!("outbound{suffix}.log")),
             policy: Mutex::new(policy),
+            open_log: open_to_append,
         }
     }
 
@@ -98,46 +125,85 @@ impl Store {
         Ok(())
     }
 
-    fn open_log(&self) -> std::io::Result<std::fs::File> {
-        std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.log_path)
+    /// Adds one line to the log, in a single write so that lines cannot mix.
+    fn append(&self, line: &impl Serialize) -> std::io::Result<()> {
+        let line = serde_json::to_string(line)?;
+        (self.open_log)(&self.log_path)?.write_all(format!("{line}\n").as_bytes())
     }
 
-    /// Refuses a request that could not be written down: checked before anything is sent.
-    pub fn can_record(&self) -> Result<(), String> {
-        self.open_log().map(|_| ()).map_err(|e| {
-            format!("The record of outbound requests cannot be written, so nothing was sent: {e}")
-        })
-    }
-
-    /// Appends to the log. A failure to log must not hide the request's own result.
-    pub fn record(&self, entry: &LogEntry) {
-        let Ok(line) = serde_json::to_string(entry) else {
-            return;
+    /// Writes down a request that is about to go out, and returns what `end` needs to add how
+    /// it ended. If this fails, the request must not be sent.
+    pub fn begin(
+        &self,
+        service: &str,
+        purpose: &str,
+        host: &str,
+        bytes_sent: usize,
+    ) -> Result<u64, String> {
+        // The time to the nanosecond: no two requests share it.
+        let id = since_1970().as_nanos() as u64;
+        let entry = LogEntry {
+            at: now(),
+            service: service.into(),
+            purpose: purpose.into(),
+            host: host.into(),
+            bytes_sent,
+            outcome: NO_OUTCOME.into(),
         };
-        if let Ok(mut file) = self.open_log() {
-            let _ = writeln!(file, "{line}");
-        }
+        self.append(&Started { id, entry })
+            .map(|()| id)
+            .map_err(|e| {
+                format!(
+                    "The record of outbound requests cannot be written, so nothing was sent: {e}"
+                )
+            })
+    }
+
+    /// Adds how a request ended. A failure to log that must not hide the request's own
+    /// result; the request itself is in the log already.
+    pub fn end(&self, id: u64, outcome: String) {
+        let _ = self.append(&Ended { id, outcome });
     }
 
     /// The most recent entries, newest first.
     pub fn recent(&self, limit: usize) -> Vec<LogEntry> {
         let text = std::fs::read_to_string(&self.log_path).unwrap_or_default();
+        // Read backwards, so how a request ended is known before the request itself comes up.
+        let mut ended = HashMap::new();
         text.lines()
             .rev()
-            .filter_map(|line| serde_json::from_str(line).ok())
+            .filter_map(|line| {
+                if let Ok(Started { id, mut entry }) = serde_json::from_str(line) {
+                    entry.outcome = ended.remove(&id).unwrap_or(entry.outcome);
+                    return Some(entry);
+                }
+                if let Ok(Ended { id, outcome }) = serde_json::from_str(line) {
+                    ended.insert(id, outcome);
+                    return None;
+                }
+                // Earlier builds wrote one line, once the request had ended.
+                serde_json::from_str(line).ok()
+            })
             .take(limit)
             .collect()
     }
+
+    /// Makes every write to the log fail although it can be opened, as on a full disk.
+    #[cfg(test)]
+    pub fn fill_log(&mut self) {
+        File::create(&self.log_path).unwrap();
+        self.open_log = |path| File::open(path);
+    }
+}
+
+fn since_1970() -> std::time::Duration {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
 }
 
 pub fn now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    since_1970().as_secs()
 }
 
 /// Whether a host is this computer itself. A model served from here sends nothing anywhere.
@@ -386,17 +452,36 @@ mod tests {
     fn the_log_returns_the_newest_entries_first() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path(), false);
-        for n in 1..=3 {
-            store.record(&LogEntry {
-                at: n,
-                service: "llm".into(),
-                purpose: "fit".into(),
-                host: "api.mistral.ai".into(),
-                bytes_sent: 10,
-                outcome: "200".into(),
-            });
+        for bytes in 1..=3 {
+            let id = store.begin("llm", "fit", "api.mistral.ai", bytes).unwrap();
+            store.end(id, "ok".into());
         }
-        let seen: Vec<u64> = store.recent(2).iter().map(|e| e.at).collect();
+        let seen: Vec<usize> = store.recent(2).iter().map(|e| e.bytes_sent).collect();
         assert_eq!(seen, vec![3, 2]);
+    }
+
+    #[test]
+    fn a_request_is_in_the_log_before_and_after_it_has_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        // A line as earlier builds wrote it, and one cut short.
+        let old =
+            r#"{"at":1,"service":"llm","purpose":"fit","host":"h","bytes_sent":9,"outcome":"ok"}"#;
+        std::fs::write(
+            dir.path().join("outbound.log"),
+            format!("{old}\n{{\"at\":2,\n"),
+        )
+        .unwrap();
+        let store = Store::open(dir.path(), false);
+        let first = store.begin("llm", "fit", "h", 1).unwrap();
+        let second = store.begin("page", "posting", "h", 2).unwrap();
+        // Two requests at once, the later one ending first; then the app is closed.
+        store.end(second, "redirected".into());
+        let outcomes = |store: &Store| -> Vec<String> {
+            store.recent(10).into_iter().map(|e| e.outcome).collect()
+        };
+        let reopened = Store::open(dir.path(), false);
+        assert_eq!(outcomes(&reopened), vec!["redirected", NO_OUTCOME, "ok"]);
+        store.end(first, "Cancelled.".into());
+        assert_eq!(outcomes(&store), vec!["redirected", "Cancelled.", "ok"]);
     }
 }

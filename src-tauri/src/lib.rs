@@ -229,6 +229,7 @@ fn outbound_log(store: State<policy::Store>) -> Vec<policy::LogEntry> {
 #[tauri::command]
 async fn save_text_file(
     app: AppHandle,
+    db: State<'_, Db>,
     suggested_name: String,
     contents: String,
 ) -> Result<Option<String>, String> {
@@ -241,7 +242,7 @@ async fn save_text_file(
         return Ok(None);
     };
     let dest = dest.into_path().map_err(|e| e.to_string())?;
-    std::fs::write(&dest, contents).map_err(|e| e.to_string())?;
+    db::save_file(&db.path, &dest, contents.as_ref())?;
     Ok(Some(dest.display().to_string()))
 }
 
@@ -257,7 +258,7 @@ async fn save_document_file(
         return Ok(None);
     };
     let dest = dest.into_path().map_err(|e| e.to_string())?;
-    std::fs::write(&dest, contents).map_err(|e| e.to_string())?;
+    db::save_file(&db.path, &dest, contents.as_ref())?;
     Ok(Some(dest.display().to_string()))
 }
 

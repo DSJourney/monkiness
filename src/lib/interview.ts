@@ -6,7 +6,7 @@
 
 import { comparable, isQuoted, type Requirement } from './fit'
 import type { Message, Usage } from './llm'
-import type { Schema } from './schema'
+import { holds, type Schema } from './schema'
 
 /** Two questions each, so this many stay within one sitting and one model answer. */
 export const MAX_TOPICS = 5
@@ -79,17 +79,55 @@ const listOf = (name: string, properties: Record<string, Schema>): Schema => ({
   },
 })
 
-export const QUESTIONS_SCHEMA = listOf('questions', {
-  requirement: text,
+const QUESTION = {
   format: { type: 'string', enum: ['choice', 'multiple', 'open'] },
   question: text,
   options: texts,
   right: texts,
   explanation: text,
   criteria: texts,
-})
+} satisfies Record<string, Schema>
+
+export const QUESTIONS_SCHEMA = listOf('questions', { requirement: text, ...QUESTION })
 
 export const MARKS_SCHEMA = listOf('marks', { item: text, quotes: texts, feedback: text })
+
+const STORED: Schema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['level', 'questions', 'discarded'],
+  properties: {
+    level: { type: 'string', enum: LEVELS },
+    questions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'topic', ...Object.keys(QUESTION)],
+        properties: { id: text, topic: text, ...QUESTION },
+      },
+    },
+    discarded: texts,
+  },
+}
+
+const MARK_KEPT: Schema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['answer', 'tries', 'quotes', 'feedback'],
+  properties: { answer: text, tries: { type: 'integer' }, quotes: texts, feedback: text },
+}
+
+/** Reads a stored interview; null if anything a view needs is missing from it. */
+export function readInterview(value: unknown): Interview | null {
+  if (!holds(value, STORED)) return null
+  const { answers, marks } = value as Interview
+  const all = (record: unknown, items: Schema) =>
+    typeof record === 'object' &&
+    record !== null &&
+    holds(Object.values(record), { type: 'array', items })
+  return all(answers, texts) && all(marks, MARK_KEPT) ? (value as Interview) : null
+}
 
 export type WrittenQuestions = { questions: (Written & { requirement: string })[] }
 export type WrittenMarks = {
@@ -259,9 +297,11 @@ export function markMessages(
  * Which mark belongs to which question. Models do not always repeat a reference exactly. One
  * mark and one question left over belong together; and where not a single reference matches,
  * the model named the answers its own way, so as many marks as questions are taken in the
- * order asked. Anything less clear is left out: feedback on the wrong answer is worse than none.
+ * order asked. Not if a mark quotes another answer than the one it would go to: then the
+ * order is wrong too. Anything less clear is left out: feedback on the wrong answer is worse
+ * than none.
  */
-function matched(written: WrittenMarks['marks'], questions: Question[]) {
+function matched(written: WrittenMarks['marks'], questions: Question[], interview: Interview) {
   const pairs = new Map<string, WrittenMarks['marks'][number]>()
   for (const { id } of questions) {
     const named = written.filter((mark) => mark.item.trim() === id)
@@ -269,7 +309,13 @@ function matched(written: WrittenMarks['marks'], questions: Question[]) {
   }
   const open = questions.filter(({ id }) => !pairs.has(id))
   const spare = written.filter((mark) => !questions.some(({ id }) => mark.item.trim() === id))
-  if (open.length === spare.length && (open.length === 1 || !pairs.size))
+  const quotes = (quote: string, id: string) => isQuoted(quote, comparable(textOf(interview, id)))
+  const misplaced = open.some(({ id }, place) =>
+    spare[place]?.quotes.some(
+      (quote) => !quotes(quote, id) && questions.some((other) => quotes(quote, other.id)),
+    ),
+  )
+  if (open.length === spare.length && (open.length === 1 || !pairs.size) && !misplaced)
     open.forEach(({ id }, place) => pairs.set(id, spare[place]))
   return pairs
 }
@@ -283,7 +329,7 @@ export function marksOf(
   interview: Interview,
   questions: Question[],
 ): Record<string, Mark> {
-  const pairs = matched(written.marks, questions)
+  const pairs = matched(written.marks, questions, interview)
   if (!pairs.size) throw new Error('The model did not say which answer its marks are for. Try again.')
   const marks: Record<string, Mark> = {}
   for (const { id, criteria } of questions) {

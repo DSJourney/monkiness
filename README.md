@@ -79,10 +79,10 @@ sequenceDiagram
   UI->>You: Shows the exact text that would be sent
   You->>UI: Send
   UI->>Shell: The conversation (posting and CV text)
-  Note over Shell: Is this still the approved model? Is its key in the keychain?<br/>Can the request be logged?
+  Note over Shell: Is this still the approved model? Is its key in the keychain?<br/>Writes the request to the outbound log, or stops here
   Shell->>Model: HTTPS request, with address, model name and key added here
   Model-->>Shell: Answer as JSON
-  Note over Shell: Appends the request to the outbound log
+  Note over Shell: Adds to the log how the request ended
   Shell-->>UI: Answer
   Note over UI: Checks the answer's shape<br/>Verifies every quote against the CV<br/>Works out the coverage figure itself
   UI->>Shell: Saves the result in the database
@@ -93,7 +93,7 @@ sequenceDiagram
 
 | Risk | What stops it |
 |---|---|
-| The app sends your data somewhere without your knowing | The interface has no network access at all, by content security policy. The window cannot be sent to another page either. Every request goes through one Rust module, only to a host you approved in a native dialog, and is written to a log, the latest 200 entries of which are shown in Settings. If the log cannot be written, nothing is sent. |
+| The app sends your data somewhere without your knowing | The interface has no network access at all, by content security policy. The window cannot be sent to another page either. Every request goes through one Rust module, only to a host you approved in a native dialog, and is written to a log, the latest 200 entries of which are shown in Settings. Each is written down before it goes out, and how it ended is added after; if it cannot be written down, it is not sent. |
 | A script hidden in a pasted or fetched page runs inside the app | Pasted and fetched content is only ever shown as text. It is never rendered as HTML, and a lint rule forbids doing so. Scripts and `eval` are blocked by the same policy. |
 | Pasted text changes a database query | Every query passes values as parameters; text is never spliced into SQL. Statements from the interface can read and change rows only: the app shell refuses any that would alter the schema or touch another file. |
 | Text in a posting gives orders to the language model | The model is told to treat documents as data and has no tools, so it cannot act. Its answer is checked in code: the shape, every quote against your CV, and the score is computed by the app, not taken from the model. |
@@ -101,7 +101,7 @@ sequenceDiagram
 | The API key leaks | It is kept in the system keychain, never in the database, an export or this repository. Once saved, it is never given back to the interface, and it is stored under the host it was entered for and only sent there. |
 | A request is quietly redirected to another server | The interface cannot choose the address or the model; the app shell uses only what you approved, and does not follow a model's redirects. If the approved model changes while an answer is awaited, nothing more is sent. |
 | Building or testing the app damages your data | Development builds use their own database, policy file and keychain entry. |
-| Your data is lost or stuck on one machine | Export writes everything to one file, and replaces an earlier export only once the new one is complete. Import checks a copy first, backs up what it replaces, and only then swaps it in. |
+| Your data is lost or stuck on one machine | Export writes everything to one file, and replaces an earlier export only once the new one is complete. Import checks a copy first, backs up what it replaces, and only then swaps it in; if that fails, the old data is opened again. It waits for any answer still on its way. Nothing can be saved over the app's own files. |
 
 What these do not cover: anyone who can log in to your computer as you can open the database file, so disk encryption (FileVault, BitLocker) matters; and whatever you send to a hosted model is handled under that provider's terms, not this app's.
 

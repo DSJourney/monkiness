@@ -256,23 +256,45 @@ fn snapshot(conn: &Connection, dest: &Path) -> Result<(), String> {
     flush(dest).map_err(err)
 }
 
-/// Writes a consistent copy of the whole database to `dest`. A file already there is
-/// replaced only once the new one is complete and has been checked.
-pub fn export(conn: &Connection, db_path: &Path, dest: &Path) -> Result<(), String> {
-    if let (Ok(live), Ok(chosen)) = (db_path.canonicalize(), dest.canonicalize())
-        && live == chosen
-    {
-        return Err(
-            "That is the file Monkiness keeps your data in. Choose another name or folder.".into(),
-        );
+/// Refuses to replace a file in the folder the app keeps its own in: the data, its backups,
+/// what the user has approved and the record of requests.
+fn check_destination(db_path: &Path, dest: &Path) -> Result<(), String> {
+    let folder = |path: &Path| path.canonicalize().ok()?.parent().map(Path::to_path_buf);
+    match (folder(db_path), folder(dest)) {
+        (Some(own), Some(chosen)) if own == chosen => Err(
+            "That is one of the files Monkiness keeps for itself. Choose another folder.".into(),
+        ),
+        _ => Ok(()),
     }
+}
+
+/// Puts a file the user asked for at `dest`. `write` makes it under another name first, so
+/// that a file already there is replaced only once the new one is complete.
+fn save_as(
+    db_path: &Path,
+    dest: &Path,
+    write: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    check_destination(db_path, dest)?;
     let staged = unfinished(db_path, "export");
     remove_if_there(&staged)?;
-    let written = snapshot(conn, &staged)
-        .and_then(|()| check_importable(&staged))
-        .and_then(|()| publish(&staged, dest).map_err(err));
+    let written = write(&staged).and_then(|()| publish(&staged, dest).map_err(err));
     let _ = remove_if_there(&staged);
     written
+}
+
+/// Writes a consistent copy of the whole database to `dest`, once it has been checked.
+pub fn export(conn: &Connection, db_path: &Path, dest: &Path) -> Result<(), String> {
+    save_as(db_path, dest, |staged| {
+        snapshot(conn, staged).and_then(|()| check_importable(staged))
+    })
+}
+
+/// Writes any other file the user asked to save.
+pub fn save_file(db_path: &Path, dest: &Path, contents: &[u8]) -> Result<(), String> {
+    save_as(db_path, dest, |staged| {
+        std::fs::write(staged, contents).map_err(err)
+    })
 }
 
 /// Confirms `src` is an intact Monkiness database this version can read.
@@ -367,23 +389,44 @@ pub fn import(conn: &mut Connection, db_path: &Path, src: &Path) -> Result<PathB
 
     // Close the live connection before its file is replaced.
     *conn = Connection::open_in_memory().map_err(err)?;
-    match publish(&staged, db_path)
-        .map_err(err)
-        .and_then(|()| open(db_path))
-    {
-        Ok(new_conn) => {
-            *conn = new_conn;
-            Ok(backup)
-        }
-        Err(e) => {
-            let _ = remove_if_there(&staged);
-            *conn = copy_contents(&backup, db_path)
-                .map_err(err)
-                .and_then(|()| open(db_path))
-                .map_err(|again| {
-                    format!("{e} Your data is safe in {}. ({again})", backup.display())
-                })?;
-            Err(e)
+    let (opened, result) = swap_in(&staged, db_path, &backup);
+    if let Some(opened) = opened {
+        *conn = opened;
+    }
+    result.map(|()| backup)
+}
+
+/// Puts the staged file in the place of the data, whose connection has been closed, and opens
+/// it. If that fails the data is opened again: as it was if it has not been replaced yet, and
+/// otherwise from a copy of the backup. No connection comes back only if all of that fails.
+fn swap_in(
+    staged: &Path,
+    db_path: &Path,
+    backup: &Path,
+) -> (Option<Connection>, Result<(), String>) {
+    let (reopened, reason) = match publish(staged, db_path) {
+        Ok(()) => match open(db_path) {
+            Ok(conn) => return (Some(conn), Ok(())),
+            Err(reason) => {
+                let again = copy_contents(backup, staged)
+                    .and_then(|()| publish(staged, db_path))
+                    .map_err(err)
+                    .and_then(|()| open(db_path));
+                (again, reason)
+            }
+        },
+        // Nothing has been touched, so nothing needs to be put back.
+        Err(reason) => (open(db_path), err(reason)),
+    };
+    let _ = remove_if_there(staged);
+    match reopened {
+        Ok(conn) => (Some(conn), Err(reason)),
+        Err(again) => {
+            let (safe, place) = (backup.display(), db_path.display());
+            let told = format!(
+                "{reason} Your data could not be opened again ({again}), but it is safe in {safe}. Quit Monkiness and put that file in the place of {place}."
+            );
+            (None, Err(told))
         }
     }
 }
@@ -690,7 +733,8 @@ mod tests {
     #[test]
     fn an_export_that_fails_leaves_the_earlier_one_alone() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("a.db");
+        let own = tempfile::tempdir().unwrap();
+        let path = own.path().join("a.db");
         let mut conn = open(&path).unwrap();
         add_application(&mut conn, "Acme");
         let exported = dir.path().join("export.db");
@@ -708,21 +752,72 @@ mod tests {
 
         export(&conn, &path, &exported).unwrap();
         assert_eq!(companies(&mut open(&exported).unwrap()).len(), 2);
-        assert_eq!(files(dir.path()), vec!["a.db", "export.db"]);
+        assert_eq!(files(dir.path()), vec!["export.db"]);
+        assert_eq!(files(own.path()), vec!["a.db"]);
     }
 
     #[test]
-    fn the_live_file_cannot_be_exported_over() {
+    fn nothing_is_saved_over_the_files_of_the_app() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.db");
         let mut conn = open(&path).unwrap();
         add_application(&mut conn, "Acme");
         std::fs::create_dir(dir.path().join("sub")).unwrap();
-        for alias in [path.clone(), dir.path().join("sub/../a.db")] {
-            assert!(export(&conn, &path, &alias).is_err());
+        let log = dir.path().join("outbound.log");
+        std::fs::write(&log, "kept").unwrap();
+        for own in [path.clone(), dir.path().join("sub/../a.db"), log.clone()] {
+            assert!(export(&conn, &path, &own).is_err());
+            assert!(save_file(&path, &own, b"a,b").is_err());
         }
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "kept");
         add_application(&mut conn, "Borealis");
         assert_eq!(companies(&mut open(&path).unwrap()).len(), 2);
+
+        // Anywhere else, an earlier file is replaced.
+        let table = dir.path().join("sub/table.csv");
+        for text in ["a,b", "c"] {
+            save_file(&path, &table, text.as_bytes()).unwrap();
+            assert_eq!(std::fs::read_to_string(&table).unwrap(), text);
+        }
+        assert_eq!(files(dir.path()), vec!["a.db", "outbound.log", "sub"]);
+    }
+
+    #[test]
+    fn an_import_that_fails_at_the_last_step_opens_the_old_data_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.db");
+        let backup = dir.path().join("backup.db");
+        let staged = dir.path().join("staged.db");
+        let conn = open(&path).unwrap();
+        conn.execute_batch("INSERT INTO applications (company, role) VALUES ('Acme', 'a')")
+            .unwrap();
+        snapshot(&conn, &backup).unwrap();
+        conn.execute_batch("UPDATE applications SET role = 'only in the live file'")
+            .unwrap();
+        drop(conn);
+        let role = |conn: &mut Connection| {
+            query(conn, "SELECT role FROM applications", &[]).unwrap()[0]["role"].clone()
+        };
+
+        // Before anything is replaced: there is no staged file to move. The live file is
+        // opened as it is, not overwritten with the backup.
+        let (conn, result) = swap_in(&staged, &path, &backup);
+        assert!(result.is_err());
+        assert_eq!(role(&mut conn.unwrap()), json!("only in the live file"));
+
+        // After: what was moved into place does not open. The backup takes its place.
+        std::fs::write(&staged, "not a database").unwrap();
+        let (conn, result) = swap_in(&staged, &path, &backup);
+        assert!(result.is_err());
+        assert_eq!(role(&mut conn.unwrap()), json!("a"));
+        assert_eq!(files(dir.path()), vec!["a.db", "backup.db"]);
+
+        // And the backup cannot be read either: the message says where it is.
+        std::fs::write(&staged, "not a database").unwrap();
+        let elsewhere = dir.path().join("gone.db");
+        let (conn, result) = swap_in(&staged, &path, &elsewhere);
+        assert!(conn.is_none());
+        assert!(result.unwrap_err().contains("gone.db"));
     }
 
     #[test]

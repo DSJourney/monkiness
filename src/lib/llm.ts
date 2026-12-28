@@ -104,7 +104,8 @@ export async function askJson<Answer>(
     reply = await send(messages, format)
   } catch (error) {
     // Some servers only offer plain JSON mode; the schema is in the prompt and checked below.
-    if (!/answered (400|422) /.test(String(error))) throw error
+    // The status is the app shell's own wording; what the provider said comes after it.
+    if (!/^[^(]*\(The service answered (400|422) /.test(String(error))) throw error
     format = { type: 'json_object' }
     reply = await send(messages, format)
   }

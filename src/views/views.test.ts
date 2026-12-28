@@ -2,11 +2,14 @@
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { newInterview } from '../lib/interview'
 import { beforeLeaving, go, nav } from '../lib/nav.svelte'
-import { button, settle, shell, type } from '../test/shell'
+import { button, MODEL, settle, shell, type } from '../test/shell'
 import Cvs from './Cvs.svelte'
 import Interviews from './Interviews.svelte'
 import LlmSettings from './LlmSettings.svelte'
 import NewApplication from './NewApplication.svelte'
+import SendDialog from './SendDialog.svelte'
+import Settings from './Settings.svelte'
+import Skills from './Skills.svelte'
 import Tracker from './Tracker.svelte'
 
 let app: ReturnType<typeof shell>
@@ -325,4 +328,148 @@ test('unsaved résumé text keeps the user from leaving until it is saved or dis
   await shown.leave()
   go('settings')
   expect(nav.view).toBe('settings')
+})
+
+/** A saved fit check of the first application, for the views that build on one. */
+const checkFirst = (requirement = fit.requirements[0]) =>
+  app.db
+    .prepare("INSERT INTO analyses (application_id, kind, cv_id, result_json) VALUES (1, 'fit_llm', 1, ?)")
+    .run(JSON.stringify({ ...fit, requirements: [requirement] }))
+
+async function practiseFirst() {
+  nav.practise = 1
+  const view = app.show(Interviews, {})
+  await settle()
+  field<HTMLInputElement>('input[type="checkbox"]').click()
+  await settle()
+  button('Write the questions').click()
+  await settle()
+  return view
+}
+
+const question = {
+  requirement: 'r1',
+  format: 'open',
+  question: 'Why SQL?',
+  options: [],
+  right: [],
+  explanation: '',
+  criteria: ['Says why'],
+}
+
+// Work whose result is saved even if the user has gone elsewhere, by how it is started, what
+// comes back and where it ends up.
+const lasting = [
+  {
+    what: 'a fit check',
+    async start() {
+      const view = app.show(Tracker, {})
+      await settle()
+      button('Acme').click()
+      await settle()
+      button('Run fit check').click()
+      return view
+    },
+    arrive: () => app.reply(fit),
+    saved: "SELECT id FROM analyses WHERE kind = 'fit_llm'",
+  },
+  {
+    what: 'a skills ranking',
+    async start() {
+      checkFirst()
+      const view = app.show(Skills, {})
+      await settle()
+      button('Work out skills').click()
+      return view
+    },
+    arrive: () => app.reply({ skills: [{ name: 'SQL', requirements: ['r1'] }], covered: [] }),
+    saved: "SELECT id FROM analyses WHERE kind = 'skills'",
+  },
+  {
+    what: 'a new interview',
+    async start() {
+      checkFirst()
+      return practiseFirst()
+    },
+    arrive: () => app.reply({ questions: [question] }),
+    saved: 'SELECT id FROM interviews',
+  },
+  {
+    what: 'a fetched posting',
+    async start() {
+      app.db.exec("DELETE FROM documents WHERE kind = 'jd'")
+      const view = app.show(Tracker, {})
+      await settle()
+      button('Acme').click()
+      await settle()
+      button('Fetch from the link').click()
+      return view
+    },
+    arrive: () => app.waiting.shift()!.resolve(page('Fetched words')),
+    saved: "SELECT id FROM documents WHERE kind = 'jd'",
+  },
+]
+
+test.each(lasting)('data cannot be replaced while $what is still to be saved', async (work) => {
+  two()
+  const { leave } = await work.start()
+  await settle()
+  await leave()
+  app.show(Settings, {})
+  await settle()
+  expect(button('Import…').disabled).toBe(true)
+  expect(document.body.textContent).toContain('still on its way')
+  work.arrive()
+  await settle()
+  expect(app.rows(work.saved)).toHaveLength(1)
+  expect(button('Import…').disabled).toBe(false)
+  expect(document.body.textContent).not.toContain('still on its way')
+})
+
+test('no other view opens while data is being replaced', async () => {
+  let finish: (backup: string | null) => void = () => {}
+  app.answers.import_data = () => new Promise((resolve) => (finish = resolve))
+  nav.view = 'settings'
+  const view = app.show(Settings, {})
+  await settle()
+  button('Import…').click()
+  await settle()
+  go('tracker')
+  await settle()
+  expect(nav.view).toBe('settings')
+  expect(document.body.textContent).toContain('Finish the import first')
+  finish(null) // the user picked no file
+  await settle()
+  go('tracker')
+  expect(nav.view).toBe('tracker')
+  await view.leave()
+})
+
+test('one damaged interview does not keep the others from being listed', async () => {
+  interview()
+  app.db.exec(`INSERT INTO interviews (application_id, content_json) VALUES (1, '{"questions":[{}]}')`)
+  app.show(Interviews, {})
+  await settle()
+  expect(button('Continue')).toBeTruthy()
+})
+
+test('a requirement that repeats the résumé is shown before it is sent, and Cancel sends nothing', async () => {
+  // The model wrote this text with the résumé in front of it, so it can hold anything from it.
+  two()
+  checkFirst({ ...fit.requirements[0], text: 'Cloud migrations such as Project Cedar' })
+  app.answers.llm_status = () => ({ ...MODEL, local: false, host: 'example.org' })
+  app.show(SendDialog, {})
+  await practiseFirst()
+  const shown = field('pre').textContent
+  expect(shown).toContain('Project Cedar')
+  button('Cancel').click()
+  await settle()
+  expect(app.sent('llm_request')).toHaveLength(0)
+
+  button('Write the questions').click()
+  await settle()
+  button('Send').click()
+  await settle()
+  const { body } = app.sent('llm_request')[0].payload as { body: { messages: { content: string }[] } }
+  expect(body.messages.map(({ content }) => content)).toEqual([expect.any(String), shown])
 })

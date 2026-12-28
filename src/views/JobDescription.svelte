@@ -10,7 +10,7 @@
   import { formatting, shortcutHint } from '../lib/formatting'
   import { llmStatus, type LlmStatus, type Usage } from '../lib/llm'
   import { fetchPage, readPosting, siteOf, trimWithModel } from '../lib/posting'
-  import { modelRequest } from '../lib/request.svelte'
+  import { modelRequest, whileWaiting } from '../lib/request.svelte'
   import { htmlToMarked } from '../lib/richtext'
   import { formatMoment, t } from '../lib/text'
   import AnalysisMeta from './AnalysisMeta.svelte'
@@ -205,7 +205,7 @@
     ></textarea>
     <div class="actions">
       {#if site}
-        <button disabled={fetching} onclick={fetchFromLink}>
+        <button disabled={fetching} onclick={() => whileWaiting(fetchFromLink)}>
           {t(fetching ? 'jd.fetching' : 'jd.fetch')}
         </button>
         <span class="small">{t('jd.fetchHint', { site })}</span>

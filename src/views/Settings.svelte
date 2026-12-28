@@ -1,6 +1,9 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core'
+  import { onDestroy } from 'svelte'
   import { getQuietDays, setQuietDays } from '../lib/applications'
+  import { beforeLeaving } from '../lib/nav.svelte'
+  import { isWaiting } from '../lib/request.svelte'
   import {
     getIgnoredTerms,
     getTheme,
@@ -22,6 +25,7 @@
   let ignoredTerms = $state(0)
   let message = $state('')
   let busy = $state(false)
+  let importing = false
 
   async function load() {
     dataPath = (await invoke<{ data_path: string }>('app_info')).data_path
@@ -48,9 +52,18 @@
       if (path) message = t('data.exported', { path })
     })
 
+  // No other view may show, or start work on, data that is about to be replaced.
+  onDestroy(
+    beforeLeaving(() => {
+      if (importing) message = t('data.importing')
+      return !importing
+    }),
+  )
+
   const importData = () =>
     run(async () => {
-      const backup = await invoke<string | null>('import_data')
+      importing = true
+      const backup = await invoke<string | null>('import_data').finally(() => (importing = false))
       if (!backup) return
       await load()
       message = t('data.imported', { backup })
@@ -124,8 +137,11 @@
       <p class="path selectable">{dataPath}</p>
       <div class="actions">
         <button onclick={exportData} disabled={busy}>{t('data.export')}</button>
-        <button onclick={importData} disabled={busy}>{t('data.import')}</button>
+        <button onclick={importData} disabled={busy || isWaiting()}>{t('data.import')}</button>
       </div>
+      {#if isWaiting()}
+        <p class="small">{t('data.waiting')}</p>
+      {/if}
     </Fold>
 
     <p class="secondary selectable" role="status">{message}</p>

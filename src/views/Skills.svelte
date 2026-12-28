@@ -11,6 +11,7 @@
     confirmed,
     inputsOf,
     rankSkills,
+    readSkills,
     sameInputs,
     SKILLS_SCHEMA,
     skillsMessages,
@@ -78,10 +79,7 @@
 
   async function show() {
     // A ranking kept by an earlier build knew only the unmet requirements: made again, not shown.
-    saved = await latestAnalysis(null, 'skills', (value) => {
-      const result = value as SkillsResult | null
-      return Array.isArray(result?.asked) && Array.isArray(result.skills) ? result : null
-    })
+    saved = await latestAnalysis(null, 'skills', readSkills)
   }
 
   /** Takes one application in or out of the comparison, and remembers the choice. */

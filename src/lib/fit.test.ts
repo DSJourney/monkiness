@@ -180,6 +180,17 @@ test('requirements never share an id, whatever the model or an earlier build gav
     expect(readFit(damaged)).toBeNull()
 })
 
+test('a stored check is read only if nothing a view needs is missing', () => {
+  const whole = { ...result([requirement({})]), inputs: 'x', usage: { input: 1, output: 1 } }
+  expect(readFit(whole)).toMatchObject({ inputs: 'x', requirements: [{ id: 'r1' }] })
+  for (const part of ['text', 'kind', 'status', 'evidence']) {
+    const partial = { ...requirement({}), [part]: undefined }
+    expect(readFit({ ...whole, requirements: [partial] }), part).toBeNull()
+  }
+  expect(readFit({ ...whole, suggestions: [{}] })).toBeNull()
+  expect(readFit([])).toBeNull()
+})
+
 test('the request wraps both documents in tags and names the language', () => {
   const [system, user] = fitMessages(
     { title: 'Analyst', company: 'Northwind Labs', description: 'Know SQL.' },
