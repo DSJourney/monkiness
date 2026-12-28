@@ -1,9 +1,16 @@
 <script lang="ts">
-  import { getJobDescription, saveJobDescription, type JobDescription } from '../lib/documents'
+  import { onDestroy, untrack } from 'svelte'
+  import {
+    getJobDescription,
+    saveFetchedDescription,
+    saveJobDescription,
+    type JobDescription,
+  } from '../lib/documents'
   import type { Analysis } from '../lib/analyses'
   import { formatting, shortcutHint } from '../lib/formatting'
   import { llmStatus, type LlmStatus, type Usage } from '../lib/llm'
   import { fetchPage, readPosting, siteOf, trimWithModel } from '../lib/posting'
+  import { modelRequest } from '../lib/request.svelte'
   import { htmlToMarked } from '../lib/richtext'
   import { formatMoment, t } from '../lib/text'
   import AnalysisMeta from './AnalysisMeta.svelte'
@@ -43,6 +50,13 @@
   let asked = $state<Analysis<{ usage?: Usage }> | null>(null)
 
   const site = $derived(siteOf(url))
+  const request = modelRequest()
+
+  // Once the user has opened another application, the property is about that one, and a page
+  // still being fetched here would be saved for it.
+  const ownId = untrack(() => applicationId)
+  let left = false
+  onDestroy(() => (left = true))
 
   async function attempt(work: () => Promise<void>) {
     try {
@@ -55,36 +69,45 @@
 
   const load = () =>
     attempt(async () => {
-      saved = await getJobDescription(applicationId)
+      saved = await getJobDescription(ownId)
       onloaded(saved?.text ?? null)
     })
 
   const save = () =>
     attempt(async () => {
-      await saveJobDescription(applicationId, title, draft.trim())
+      await saveJobDescription(ownId, title, draft.trim())
       await load()
       onchange()
     })
 
   /**
    * Fetches the posting from its link. The app shell asks before it contacts a website for
-   * the first time. What comes back is saved; text taken from the whole page, which may
-   * hold more than the posting, is opened for the user to trim.
+   * the first time. What comes back is saved, unless the user has written a description or
+   * changed the link in the meantime; text taken from the whole page, which may hold more
+   * than the posting, is opened for the user to trim.
    */
   async function fetchFromLink() {
     fetching = true
     error = ''
+    const [link, name] = [url!, title]
     try {
-      const html = await fetchPage(url!)
-      if (html === null) return // the user did not allow the website
-      const posting = readPosting(html)
+      const page = await fetchPage(link)
+      if (!page) return // the user did not allow the website
+      const posting = readPosting(page.html)
       if (!posting) {
         error = t('jd.fetchEmpty')
         return
       }
-      await saveJobDescription(applicationId, title, posting.description)
-      await load()
+      // Text being typed is not saved yet, but it is just as much the user's.
+      const typing = !left && draft.trim() !== ''
+      const { description } = posting
+      if (typing || !(await saveFetchedDescription(ownId, name, description, link, page.url))) {
+        error = t('jd.fetchLate')
+        return
+      }
       onchange()
+      if (left) return
+      await load()
       if (posting.source === 'page') {
         note = t('jd.fetchedPage')
         wholePage = posting.description
@@ -104,7 +127,7 @@
     fetching = true
     error = ''
     try {
-      const read = await trimWithModel(model!, wholePage)
+      const read = await request.run((signal) => trimWithModel(model!, wholePage, signal))
       if (!read) return
       draft = read.posting.description
       note = t('jd.trimmed')
@@ -114,7 +137,7 @@
         result: { usage: read.usage },
       }
     } catch (cause) {
-      error = String(cause)
+      if (editing) error = String(cause)
     } finally {
       fetching = false
     }
@@ -148,6 +171,7 @@
   async function finish() {
     if (!editing) return
     editing = false
+    request.cancel()
     note = ''
     wholePage = ''
     await save()
@@ -208,6 +232,9 @@
       <div class="note">
         <p class="small flag">{note}</p>
         {#if wholePage && model && !asked}
+          {#if request.running}
+            <button onclick={() => request.cancel()}>{t('action.cancel')}</button>
+          {/if}
           <button disabled={fetching} onclick={trim}>{t('jd.trim')}</button>
         {:else if wholePage && asked}
           <button class="quiet" onclick={() => (draft = wholePage)}>{t('jd.wholePage')}</button>
@@ -220,7 +247,13 @@
         <p class="small selectable" role="alert">{error}</p>
       </div>
     {/if}
-    <textarea use:formatting aria-label={t('jd.title')} bind:value={draft} onpaste={paste}
+    <!-- Not while the model reads it: its cut replaces the text. -->
+    <textarea
+      use:formatting
+      aria-label={t('jd.title')}
+      bind:value={draft}
+      readonly={request.running}
+      onpaste={paste}
     ></textarea>
     <p class="small">{t('jd.formatHint')}<br />{shortcutHint()}</p>
   {:else if saved}

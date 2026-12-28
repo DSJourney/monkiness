@@ -2,10 +2,10 @@
 //! of its own; every request it wants goes through here, where it is checked against the
 //! policy the user approved, sent, and written to the log.
 
-use crate::policy::{self, LogEntry, Store};
+use crate::policy::{self, Llm, LogEntry, Store};
 use reqwest::Url;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -17,6 +17,9 @@ use tokio::sync::oneshot;
 const HOSTED_TIMEOUT: Duration = Duration::from_secs(120);
 /// A model running on a laptop can be slow.
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// An answer larger than this is not one the interface asked for.
+const MAX_ANSWER: usize = 8 * 1024 * 1024;
 
 /// A web page answers within this, or the fetch is given up.
 const PAGE_TIMEOUT: Duration = Duration::from_secs(20);
@@ -83,8 +86,106 @@ fn root_cause(error: &dyn std::error::Error) -> String {
     cause.to_string()
 }
 
-/// Where the API key is kept in the operating system's credential store.
-const KEY_ACCOUNT: &str = "language-model-api-key";
+/// Where API keys are kept: the operating system's credential store, or a stand-in in tests.
+pub trait Keys: Send + Sync {
+    fn save(&self, account: &str, key: &str) -> Result<(), String>;
+    fn read(&self, account: &str) -> Result<Option<String>, String>;
+    fn forget(&self, account: &str) -> Result<(), String>;
+}
+
+struct Keychain {
+    service: &'static str,
+}
+
+impl Keychain {
+    fn entry(&self, account: &str) -> Result<keyring::Entry, String> {
+        keyring::Entry::new(self.service, account).map_err(|e| e.to_string())
+    }
+}
+
+impl Keys for Keychain {
+    fn save(&self, account: &str, key: &str) -> Result<(), String> {
+        self.entry(account)?
+            .set_password(key)
+            .map_err(|e| e.to_string())
+    }
+
+    fn read(&self, account: &str) -> Result<Option<String>, String> {
+        match self.entry(account)?.get_password() {
+            Ok(key) => Ok(Some(key)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn forget(&self, account: &str) -> Result<(), String> {
+        match self.entry(account)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
+
+/// The model the user was told a conversation would go to. It is sent there or nowhere.
+#[derive(Deserialize)]
+pub struct Approved {
+    base_url: String,
+    model: String,
+}
+
+/// What the interface may put in a request. Anything else it adds is dropped.
+#[derive(Serialize, Deserialize)]
+pub struct Conversation {
+    messages: Vec<Message>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    response_format: Option<Json>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<f64>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Message {
+    role: String,
+    content: String,
+}
+
+#[derive(Serialize)]
+struct Payload<'a> {
+    model: &'a str,
+    #[serde(flatten)]
+    conversation: &'a Conversation,
+}
+
+/// Why a request to a model failed: what the user is told, and what the log keeps. They
+/// differ where the service's own words come in, which may repeat what it was sent.
+struct Failure {
+    told: String,
+    logged: String,
+}
+
+impl From<&str> for Failure {
+    fn from(reason: &str) -> Self {
+        Failure {
+            told: reason.into(),
+            logged: reason.into(),
+        }
+    }
+}
+
+impl From<reqwest::Error> for Failure {
+    fn from(error: reqwest::Error) -> Self {
+        if error.is_timeout() {
+            return "The model took too long to answer.".into();
+        }
+        Failure {
+            told: format!(
+                "The model service could not be reached: {}",
+                root_cause(&error)
+            ),
+            logged: "The model service could not be reached.".into(),
+        }
+    }
+}
 
 /// What a refusal from the model service most likely means, in plain words.
 fn explain(status: reqwest::StatusCode) -> &'static str {
@@ -105,7 +206,7 @@ pub struct Egress {
     last_page: Mutex<Option<Instant>>,
     /// Requests in flight, by the id the interface gave them, so each can be cancelled.
     running: Mutex<HashMap<String, oneshot::Sender<()>>>,
-    key_service: &'static str,
+    keys: Box<dyn Keys>,
 }
 
 impl Egress {
@@ -127,37 +228,70 @@ impl Egress {
             pages,
             last_page: Mutex::new(None),
             running: Mutex::new(HashMap::new()),
-            key_service: if development {
-                "com.monkiness.desktop.dev"
-            } else {
-                "com.monkiness.desktop"
-            },
+            keys: Box::new(Keychain {
+                service: if development {
+                    "com.monkiness.desktop.dev"
+                } else {
+                    "com.monkiness.desktop"
+                },
+            }),
         })
     }
 
-    fn key_entry(&self) -> Result<keyring::Entry, String> {
-        keyring::Entry::new(self.key_service, KEY_ACCOUNT).map_err(|e| e.to_string())
-    }
-
-    pub fn save_key(&self, key: &str) -> Result<(), String> {
-        self.key_entry()?
-            .set_password(key)
-            .map_err(|e| e.to_string())
-    }
-
-    pub fn forget_key(&self) -> Result<(), String> {
-        match self.key_entry()?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(e.to_string()),
+    /// Makes a model the approved one, once the user has said yes to its host. A key is kept
+    /// under the name of the host it was entered for, and the policy says which entry is in
+    /// use, so a failure at any step leaves the old model with the old key.
+    pub fn adopt(
+        &self,
+        store: &Store,
+        base_url: &str,
+        model: &str,
+        key: Option<&str>,
+    ) -> Result<(), String> {
+        let host = policy::host_of(&policy::chat_endpoint(base_url)?);
+        let previous = store.get().llm;
+        let same_host = previous.as_ref().filter(|llm| {
+            policy::chat_endpoint(&llm.base_url).is_ok_and(|url| policy::host_of(&url) == host)
+        });
+        let own_account = policy::key_account(&host);
+        let (key_saved, key_account) = match (key, same_host) {
+            (Some(key), _) => {
+                self.keys.save(&own_account, key)?;
+                (true, own_account)
+            }
+            (None, Some(llm)) => (llm.key_saved, llm.key_account.clone()),
+            // A key is only ever sent to the host it was entered for.
+            (None, None) => (false, own_account),
+        };
+        let retired = previous
+            .as_ref()
+            .filter(|llm| llm.key_saved && llm.key_account != key_account);
+        let updated = store.update(|policy| {
+            policy.llm = Some(Llm {
+                base_url: base_url.trim().to_string(),
+                model: model.to_string(),
+                key_saved,
+                key_account: key_account.clone(),
+            })
+        });
+        // Whichever key is no longer pointed at goes. One that cannot be removed is still
+        // only ever read for its own host.
+        if updated.is_ok() {
+            if let Some(llm) = retired {
+                let _ = self.keys.forget(&llm.key_account);
+            }
+        } else if key.is_some() && previous.is_none_or(|llm| llm.key_account != key_account) {
+            let _ = self.keys.forget(&key_account);
         }
+        updated
     }
 
-    pub fn key(&self) -> Result<Option<String>, String> {
-        match self.key_entry()?.get_password() {
-            Ok(key) => Ok(Some(key)),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => Err(e.to_string()),
+    /// Withdraws the approved model and removes its key.
+    pub fn abandon(&self, store: &Store) -> Result<(), String> {
+        if let Some(llm) = store.get().llm {
+            self.keys.forget(&llm.key_account)?;
         }
+        store.update(|policy| policy.llm = None)
     }
 
     pub fn cancel(&self, id: &str) {
@@ -183,6 +317,7 @@ impl Egress {
         if !store.get().sites.contains(&site) {
             return Err(format!("{site} is not a website you have allowed."));
         }
+        store.can_record()?;
         let outcome = self.get_page(url).await;
         store.record(&LogEntry {
             at: policy::now(),
@@ -277,24 +412,32 @@ impl Egress {
     }
 
     /// Sends a chat request to the approved model and returns its JSON answer.
-    /// The interface supplies the conversation; the address, model and key come from here.
+    /// The interface supplies the conversation and says which model the user was shown; the
+    /// address, model and key come from here, and if they have changed since nothing is sent.
     pub async fn chat(
         &self,
         store: &Store,
         id: String,
         purpose: String,
-        mut body: Json,
+        approved: Approved,
+        conversation: Conversation,
     ) -> Result<Json, String> {
         let llm = store
             .get()
             .llm
             .ok_or("No language model is set up yet. Add one in Settings.")?;
+        if (&approved.base_url, &approved.model) != (&llm.base_url, &llm.model) {
+            return Err("The language model was changed in Settings in the meantime, so nothing more was sent. Start again.".into());
+        }
         let url = policy::chat_endpoint(&llm.base_url)?;
         let local = policy::is_local(&url);
         let host = policy::host_of(&url);
 
-        body["model"] = Json::String(llm.model.clone());
-        let payload = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
+        let payload = serde_json::to_vec(&Payload {
+            model: &llm.model,
+            conversation: &conversation,
+        })
+        .map_err(|e| e.to_string())?;
         let mut request = self
             .client
             .post(url)
@@ -303,36 +446,22 @@ impl Egress {
             .timeout(if local { LOCAL_TIMEOUT } else { HOSTED_TIMEOUT });
         if llm.key_saved {
             let key = self
-                .key()?
+                .keys
+                .read(&llm.key_account)?
                 .ok_or("The saved API key is missing. Enter it again in Settings.")?;
             request = request.bearer_auth(key);
         } else if !local {
             return Err("No API key is saved. Add it in Settings.".into());
         }
+        store.can_record()?;
 
         let (stop, stopped) = oneshot::channel();
         self.running.lock().unwrap().insert(id.clone(), stop);
         let bytes_sent = payload.len();
+        // Cancelling holds until the last byte of the answer is in, not just its headers.
         let outcome = tokio::select! {
-            response = request.body(payload).send() => match response {
-                Ok(response) => {
-                    let status = response.status();
-                    let text = response.text().await.unwrap_or_default();
-                    if status.is_success() {
-                        serde_json::from_str::<Json>(&text)
-                            .map_err(|_| "The model service sent an answer that is not JSON.".to_string())
-                    } else {
-                        let detail: String = text.chars().take(300).collect();
-                        Err(format!(
-                            "{} (The service answered {status}. {detail})",
-                            explain(status)
-                        ))
-                    }
-                }
-                Err(e) if e.is_timeout() => Err("The model took too long to answer.".to_string()),
-                Err(e) => Err(format!("The model service could not be reached: {e}")),
-            },
-            _ = stopped => Err("Cancelled.".to_string()),
+            outcome = answer(request.body(payload)) => outcome,
+            _ = stopped => Err("Cancelled.".into()),
         };
         self.running.lock().unwrap().remove(&id);
 
@@ -344,17 +473,41 @@ impl Egress {
             bytes_sent,
             outcome: match &outcome {
                 Ok(_) => "ok".into(),
-                Err(reason) => reason.chars().take(200).collect(),
+                Err(failure) => failure.logged.clone(),
             },
         });
-        outcome
+        outcome.map_err(|failure| failure.told)
     }
+}
+
+/// Sends a request to a model service and reads the whole answer.
+async fn answer(request: reqwest::RequestBuilder) -> Result<Json, Failure> {
+    let mut response = request.send().await?;
+    let status = response.status();
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if bytes.len() + chunk.len() > MAX_ANSWER {
+            return Err("The model service sent an answer that is far too large.".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if status.is_success() {
+        return serde_json::from_slice(&bytes)
+            .map_err(|_| "The model service sent an answer that is not JSON.".into());
+    }
+    let detail: String = String::from_utf8_lossy(&bytes).chars().take(300).collect();
+    Err(Failure {
+        told: format!(
+            "{} (The service answered {status}. {detail})",
+            explain(status)
+        ),
+        logged: format!("{} ({status})", explain(status)),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::policy::Llm;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
@@ -423,14 +576,53 @@ mod tests {
                     base_url: base_url.into(),
                     model: "approved-model".into(),
                     key_saved: false,
+                    key_account: String::new(),
                 })
             })
             .unwrap();
         store
     }
 
-    fn question() -> Json {
-        serde_json::json!({ "model": "whatever-the-interface-asked-for", "messages": [{ "role": "user", "content": "hi" }] })
+    fn question() -> Conversation {
+        serde_json::from_value(serde_json::json!({
+            "model": "whatever-the-interface-asked-for",
+            "tools": ["anything"],
+            "messages": [{ "role": "user", "content": "hi" }]
+        }))
+        .unwrap()
+    }
+
+    /// The model the user was shown: the one that is approved, unless a test says otherwise.
+    fn shown(base_url: &str) -> Approved {
+        Approved {
+            base_url: base_url.into(),
+            model: "approved-model".into(),
+        }
+    }
+
+    /// A credential store in memory that any number of `Egress` can share with a test.
+    #[derive(Clone, Default)]
+    struct Fake(std::sync::Arc<Mutex<HashMap<String, String>>>);
+
+    impl Keys for Fake {
+        fn save(&self, account: &str, key: &str) -> Result<(), String> {
+            self.0.lock().unwrap().insert(account.into(), key.into());
+            Ok(())
+        }
+        fn read(&self, account: &str) -> Result<Option<String>, String> {
+            Ok(self.0.lock().unwrap().get(account).cloned())
+        }
+        fn forget(&self, account: &str) -> Result<(), String> {
+            self.0.lock().unwrap().remove(account);
+            Ok(())
+        }
+    }
+
+    fn with_fake_keys() -> (Egress, Fake) {
+        let keys = Fake::default();
+        let mut egress = Egress::new(false).unwrap();
+        egress.keys = Box::new(keys.clone());
+        (egress, keys)
     }
 
     #[tokio::test]
@@ -446,7 +638,13 @@ mod tests {
 
         let answer = Egress::new(false)
             .unwrap()
-            .chat(&store, "1".into(), "fit".into(), question())
+            .chat(
+                &store,
+                "1".into(),
+                "fit".into(),
+                shown(&address),
+                question(),
+            )
             .await
             .unwrap();
         assert_eq!(answer["choices"][0]["message"]["content"], "{}");
@@ -456,6 +654,8 @@ mod tests {
         // The model is the one the user approved, whatever the interface put in the request.
         assert!(request.contains(r#""model":"approved-model""#));
         assert!(!request.contains("whatever-the-interface-asked-for"));
+        // Nor can the interface add to a request anything the app does not use.
+        assert!(!request.contains("tools"));
         // No key was saved, so none is sent.
         assert!(!request.to_lowercase().contains("authorization:"));
 
@@ -486,7 +686,13 @@ mod tests {
 
         let error = Egress::new(false)
             .unwrap()
-            .chat(&store, "1".into(), "fit".into(), question())
+            .chat(
+                &store,
+                "1".into(),
+                "fit".into(),
+                shown(&address),
+                question(),
+            )
             .await
             .unwrap_err();
         assert!(
@@ -495,7 +701,151 @@ mod tests {
                 && error.contains("bad key"),
             "{error}"
         );
-        assert!(store.recent(1)[0].outcome.contains("401"));
+        // The log keeps what happened, not the service's words, which may repeat a document.
+        let logged = &store.recent(1)[0].outcome;
+        assert!(
+            logged.contains("401") && !logged.contains("bad key"),
+            "{logged}"
+        );
+    }
+
+    #[tokio::test]
+    async fn nothing_is_sent_to_another_model_than_the_one_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = approved(dir.path(), "http://127.0.0.1:9/v1");
+        let egress = Egress::new(false).unwrap();
+        let mut other_model = shown("http://127.0.0.1:9/v1");
+        other_model.model = "another-model".into();
+        for stale in [shown("http://localhost:11434/v1"), other_model] {
+            let error = egress
+                .chat(&store, "1".into(), "fit".into(), stale, question())
+                .await
+                .unwrap_err();
+            assert!(error.contains("nothing more was sent"), "{error}");
+        }
+        assert!(store.recent(10).is_empty());
+    }
+
+    #[tokio::test]
+    async fn nothing_is_sent_that_cannot_be_logged() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder where the log should be: it cannot be opened for writing.
+        std::fs::create_dir(dir.path().join("outbound.log")).unwrap();
+        let store = approved(dir.path(), "http://127.0.0.1:9/v1");
+        let error = Egress::new(false)
+            .unwrap()
+            .chat(
+                &store,
+                "1".into(),
+                "fit".into(),
+                shown("http://127.0.0.1:9/v1"),
+                question(),
+            )
+            .await
+            .unwrap_err();
+        assert!(error.contains("nothing was sent"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_request_can_be_cancelled_while_the_answer_is_arriving() {
+        let dir = tempfile::tempdir().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}/v1", listener.local_addr().unwrap());
+        let store = approved(dir.path(), &address);
+        let egress = Egress::new(false).unwrap();
+
+        let waiting = egress.chat(
+            &store,
+            "half".into(),
+            "fit".into(),
+            shown(&address),
+            question(),
+        );
+        let cancel = async {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let _ = socket.read(&mut [0u8; 4096]).await.unwrap();
+            let half = "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{\"ok\"";
+            socket.write_all(half.as_bytes()).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            egress.cancel("half");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let _ = socket.write_all(b":true}").await;
+        };
+        let (outcome, ()) = tokio::join!(waiting, cancel);
+        assert_eq!(outcome.unwrap_err(), "Cancelled.");
+        assert_eq!(store.recent(1)[0].outcome, "Cancelled.");
+    }
+
+    const FIRST: &str = "https://one.example.com/v1";
+    const SECOND: &str = "https://two.example.com/v1";
+
+    #[test]
+    fn a_key_stays_with_the_host_it_was_entered_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path(), false);
+        let (egress, keys) = with_fake_keys();
+        let current = || {
+            let llm = store.get().llm.unwrap();
+            (
+                llm.key_saved,
+                keys.read(&llm.key_account).unwrap().unwrap_or_default(),
+            )
+        };
+
+        egress.adopt(&store, FIRST, "m", Some("first-key")).unwrap();
+        assert_eq!(current(), (true, "first-key".into()));
+        // Another model at the same host: the key still applies.
+        egress.adopt(&store, FIRST, "larger", None).unwrap();
+        assert_eq!(current(), (true, "first-key".into()));
+        // Another host without a key: the old one is not carried over, and is removed.
+        egress.adopt(&store, SECOND, "m", None).unwrap();
+        assert_eq!(current(), (false, String::new()));
+        assert!(keys.0.lock().unwrap().is_empty());
+
+        egress
+            .adopt(&store, SECOND, "m", Some("second-key"))
+            .unwrap();
+        egress.abandon(&store).unwrap();
+        assert!(store.get().llm.is_none());
+        assert!(keys.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_change_of_model_that_fails_leaves_the_old_model_with_its_own_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path(), false);
+        let (egress, keys) = with_fake_keys();
+        egress.adopt(&store, FIRST, "m", Some("first-key")).unwrap();
+
+        // A folder where the new policy would be written: the update cannot succeed.
+        std::fs::create_dir(dir.path().join("policy.json.new")).unwrap();
+        assert!(
+            egress
+                .adopt(&store, SECOND, "m", Some("second-key"))
+                .is_err()
+        );
+        let llm = store.get().llm.unwrap();
+        assert_eq!(llm.base_url, FIRST);
+        assert_eq!(keys.read(&llm.key_account).unwrap().unwrap(), "first-key");
+        assert_eq!(keys.0.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_key_from_before_they_were_kept_by_host_is_used_and_then_retired() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = format!(r#"{{"llm":{{"base_url":"{FIRST}","model":"m","key_saved":true}}}}"#);
+        std::fs::write(dir.path().join("policy.json"), policy).unwrap();
+        let store = Store::open(dir.path(), false);
+        let (egress, keys) = with_fake_keys();
+        keys.save("language-model-api-key", "old-key").unwrap();
+
+        egress.adopt(&store, FIRST, "larger", None).unwrap();
+        let kept = store.get().llm.unwrap().key_account;
+        assert_eq!(keys.read(&kept).unwrap().unwrap(), "old-key");
+        egress.adopt(&store, FIRST, "m", Some("new-key")).unwrap();
+        assert_eq!(keys.0.lock().unwrap().len(), 1);
+        let kept = store.get().llm.unwrap().key_account;
+        assert_eq!(keys.read(&kept).unwrap().unwrap(), "new-key");
     }
 
     #[tokio::test]
@@ -505,7 +855,13 @@ mod tests {
         let store = approved(dir.path(), &address);
         let egress = Egress::new(false).unwrap();
 
-        let waiting = egress.chat(&store, "slow".into(), "fit".into(), question());
+        let waiting = egress.chat(
+            &store,
+            "slow".into(),
+            "fit".into(),
+            shown(&address),
+            question(),
+        );
         let cancel = async {
             tokio::time::sleep(Duration::from_millis(200)).await;
             egress.cancel("slow");
@@ -521,7 +877,13 @@ mod tests {
         let store = Store::open(dir.path(), false);
         let error = Egress::new(false)
             .unwrap()
-            .chat(&store, "1".into(), "fit".into(), question())
+            .chat(
+                &store,
+                "1".into(),
+                "fit".into(),
+                shown("https://api.example.com/v1"),
+                question(),
+            )
             .await
             .unwrap_err();
         assert!(error.contains("No language model"));
@@ -534,7 +896,13 @@ mod tests {
         let store = approved(dir.path(), "https://api.example.com/v1");
         let error = Egress::new(false)
             .unwrap()
-            .chat(&store, "1".into(), "fit".into(), question())
+            .chat(
+                &store,
+                "1".into(),
+                "fit".into(),
+                shown("https://api.example.com/v1"),
+                question(),
+            )
             .await
             .unwrap_err();
         assert!(error.contains("No API key"));

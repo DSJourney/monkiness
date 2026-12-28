@@ -1,9 +1,9 @@
 <script lang="ts">
   import type { Analysis } from '../lib/analyses'
-  import { createApplication, updateApplication } from '../lib/applications'
-  import { saveJobDescription } from '../lib/documents'
+  import { createApplication } from '../lib/applications'
   import { llmStatus, type LlmStatus, type Usage } from '../lib/llm'
   import { fetchPage, readPosting, siteOf, trimWithModel, type Posting } from '../lib/posting'
+  import { modelRequest } from '../lib/request.svelte'
   import { todayIso } from '../lib/status'
   import { formatNumber, t } from '../lib/text'
   import AnalysisMeta from './AnalysisMeta.svelte'
@@ -18,12 +18,15 @@
   let error = $state('')
   // What a fetch of the link brought back; its description is saved with the application.
   let posting = $state<Posting | null>(null)
+  // The link that was fetched, and the page it led to.
+  let fetched = $state({ link: '', url: '' })
   let busy = $state(false)
   let model = $state<LlmStatus | null>(null)
   // The model request made to read a page without job data, for the line that says its cost.
   let asked = $state<Analysis<{ usage?: Usage }> | null>(null)
 
   const site = $derived(siteOf(link))
+  const request = modelRequest()
 
   /** Fills the fields with what was read, leaving alone whatever it does not say. */
   function fill(read: Posting) {
@@ -31,6 +34,16 @@
     role = read.title || role
     company = read.company || company
     location = read.location || location
+  }
+
+  /** Once the link is another one, what was read from the old page goes, but not what was typed. */
+  function forgetPosting() {
+    if (!posting || link.trim() === fetched.link) return
+    if (role === posting.title) role = ''
+    if (company === posting.company) company = ''
+    if (location === posting.location) location = ''
+    posting = null
+    asked = null
   }
 
   async function attempt(work: () => Promise<void>) {
@@ -49,17 +62,22 @@
   const fetchLink = () =>
     attempt(async () => {
       asked = null
-      const html = await fetchPage(link.trim())
-      if (html === null) return // the user did not allow the website
-      const read = readPosting(html)
-      if (read) fill(read)
-      else error = t('jd.fetchEmpty')
+      const from = link.trim()
+      const page = await fetchPage(from)
+      if (!page) return // the user did not allow the website
+      const read = readPosting(page.html)
+      if (read) {
+        fetched = { link: from, url: page.url }
+        fill(read)
+      } else error = t('jd.fetchEmpty')
     })
 
   /** Has the model find the posting in a page that came without job data. */
   const readWithModel = () =>
     attempt(async () => {
-      const read = await trimWithModel(model!, posting!.description)
+      const read = await request.run((signal) =>
+        trimWithModel(model!, posting!.description, signal),
+      )
       if (!read) return
       fill(read.posting)
       asked = {
@@ -72,11 +90,14 @@
   function submit(event: SubmitEvent) {
     event.preventDefault()
     attempt(async () => {
-      const id = await createApplication(company.trim(), role.trim(), appliedOn || null)
-      if (link.trim()) await updateApplication(id, 'url', link.trim())
-      if (location.trim()) await updateApplication(id, 'location', location.trim())
-      if (posting)
-        await saveJobDescription(id, `${role.trim()} · ${company.trim()}`, posting.description)
+      const id = await createApplication({
+        company: company.trim(),
+        role: role.trim(),
+        location: location.trim() || null,
+        url: link.trim() || null,
+        appliedOn: appliedOn || null,
+        description: posting && { text: posting.description, sourceUrl: fetched.url },
+      })
       oncreated(id)
     })
   }
@@ -93,7 +114,15 @@
       <label for="new-link">{t('new.link')}</label>
       <div class="row">
         <!-- svelte-ignore a11y_autofocus -->
-        <input id="new-link" type="url" bind:value={link} placeholder="https://" autofocus />
+        <input
+          id="new-link"
+          type="url"
+          bind:value={link}
+          oninput={forgetPosting}
+          readonly={busy}
+          placeholder="https://"
+          autofocus
+        />
         <button type="button" disabled={!site || busy} onclick={fetchLink}>
           {t('new.fetch')}
         </button>
@@ -116,6 +145,9 @@
           <button type="button" disabled={busy} onclick={readWithModel}>
             {t('new.readWithModel')}
           </button>
+        {/if}
+        {#if request.running}
+          <button type="button" onclick={() => request.cancel()}>{t('action.cancel')}</button>
         {/if}
         {#if asked}
           <AnalysisMeta analysis={asked} />

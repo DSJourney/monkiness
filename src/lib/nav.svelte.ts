@@ -9,7 +9,23 @@ export const nav = $state<{
   practise: number | null
 }>({ view: 'tracker', practise: null })
 
+// Set by a view that holds something unsaved. It says why, on screen, when it refuses.
+let mayLeave: (() => boolean) | null = null
+
+/** Asks `check` before the user goes to another view, until the returned function is called. */
+export function beforeLeaving(check: () => boolean): () => void {
+  mayLeave = check
+  return () => {
+    if (mayLeave === check) mayLeave = null
+  }
+}
+
+export function go(view: (typeof VIEWS)[number]) {
+  if (view !== nav.view && mayLeave && !mayLeave()) return
+  nav.view = view
+}
+
 export function practise(applicationId: number) {
   nav.practise = applicationId
-  nav.view = 'interviews'
+  go('interviews')
 }

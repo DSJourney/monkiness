@@ -1,7 +1,7 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core'
   import logo from '../src-tauri/app-icon.svg'
-  import { nav, VIEWS } from './lib/nav.svelte'
+  import { go, nav, VIEWS } from './lib/nav.svelte'
   import { t } from './lib/text'
   import ConfirmDialog from './views/ConfirmDialog.svelte'
   import Cvs from './views/Cvs.svelte'
@@ -34,7 +34,7 @@
       <button
         class="quiet"
         aria-current={nav.view === view ? 'page' : undefined}
-        onclick={() => (nav.view = view)}
+        onclick={() => go(view)}
       >
         {t(`nav.${view}`)}
       </button>

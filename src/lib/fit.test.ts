@@ -4,9 +4,11 @@ import {
   coverage,
   FIT_SCHEMA,
   fingerprint,
+  fingerprints,
   fitMessages,
   fitOf,
   fitScore,
+  readFit,
   verified,
   type FitResult,
   type Requirement,
@@ -130,14 +132,52 @@ test('the fingerprint changes with either document and with where one ends', () 
   expect(fingerprint('Know SQL.I', ' know SQL.')).not.toBe(original)
 })
 
-test('a score goes out of date when a document changes or is removed', () => {
-  const checked = { ...result([requirement({})]), inputs: fingerprint('posting', 'cv') }
-  expect(fitOf(checked, 'posting', 'cv')).toEqual({ score: 1, stale: false })
-  expect(fitOf(checked, 'posting, edited', 'cv')).toEqual({ score: 1, stale: true })
-  expect(fitOf(checked, 'posting', 'another cv')).toEqual({ score: 1, stale: true })
-  expect(fitOf(checked, null, 'cv')).toEqual({ score: 1, stale: true })
-  expect(fitOf(result([requirement({})]), 'posting', 'cv')).toEqual({ score: 1, stale: true })
-  expect(fitOf(result([]), 'posting', 'cv')).toBeNull()
+test('a score goes out of date when anything the check read changes or is removed', () => {
+  const read = { role: 'Analyst', company: 'Acme', description: 'posting', cv: 'cv' }
+  const checked = { ...result([requirement({})]), ...fingerprints(read) }
+  const stale = (changes: Partial<typeof read> | { description: null }, from: FitResult = checked) =>
+    fitOf(from, { ...read, ...changes })?.stale
+  expect(fitOf(checked, read)).toEqual({ score: 1, stale: false })
+  expect(stale({ description: 'posting, edited' })).toBe(true)
+  expect(stale({ cv: 'another cv' })).toBe(true)
+  expect(stale({ description: null })).toBe(true)
+  expect(stale({ role: 'Lead Analyst' })).toBe(true)
+  expect(stale({ company: 'Borealis' })).toBe(true)
+  expect(stale({}, result([requirement({})]))).toBe(true)
+  // A check by an earlier build noted the two documents only, and is judged by those.
+  const earlier = { ...result([requirement({})]), inputs: fingerprint('posting', 'cv') }
+  expect(stale({ role: 'Lead Analyst' }, earlier)).toBe(false)
+  expect(stale({ cv: 'another cv' }, earlier)).toBe(true)
+  expect(fitOf(result([]), read)).toBeNull()
+})
+
+test('formatting marks alone are not a quote', () => {
+  const [bare, spaced] = verified(
+    result([requirement({ evidence: '**' }), requirement({ evidence: ' \u00ad ' })]),
+    'Sales',
+  ).requirements
+  expect([bare.status, spaced.status]).toEqual(['unclear', 'unclear'])
+  expect(fitScore([bare])).toBe(0)
+})
+
+test('an invented quote is not shown for a requirement that claims nothing', () => {
+  const [invented, real] = verified(
+    result([
+      requirement({ status: 'missing', evidence: 'Ten years of SQL at scale' }),
+      requirement({ status: 'unclear', evidence: 'a group of 12 analysts' }),
+    ]),
+    CV,
+  ).requirements
+  expect(invented).toMatchObject({ status: 'missing', evidence: '' })
+  expect(real.evidence).toBe('a group of 12 analysts')
+})
+
+test('requirements never share an id, whatever the model or an earlier build gave them', () => {
+  const twins = result([requirement({}), requirement({ text: 'Python' })])
+  expect(verified(twins, CV).requirements.map(({ id }) => id)).toEqual(['r1', 'r2'])
+  expect(readFit(twins)?.requirements.map(({ id }) => id)).toEqual(['r1', 'r2'])
+  for (const damaged of [null, 'text', {}, { requirements: 'none' }])
+    expect(readFit(damaged)).toBeNull()
 })
 
 test('the request wraps both documents in tags and names the language', () => {
@@ -154,8 +194,11 @@ test('the request wraps both documents in tags and names the language', () => {
 })
 
 test('the schema accepts a well-formed answer and rejects an invented status', () => {
-  const good = result([requirement({})])
-  expect(problems(good, FIT_SCHEMA)).toEqual([])
-  const bad = result([requirement({ status: 'excellent' as never })])
+  const written = (changes: Partial<Requirement>) => {
+    const { text, kind, status, evidence, note } = requirement(changes)
+    return { ...result([]), requirements: [{ text, kind, status, evidence, note }] }
+  }
+  expect(problems(written({}), FIT_SCHEMA)).toEqual([])
+  const bad = written({ status: 'excellent' as never })
   expect(problems(bad, FIT_SCHEMA)).toHaveLength(1)
 })

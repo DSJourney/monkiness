@@ -141,6 +141,14 @@ test('what the page does not say is dropped, and senseless line numbers cut noth
     expect(cutPosting(pageText, { ...pointers, first_line, last_line }).description).toBe(pageText)
 })
 
+test('a cut that holds nothing leaves the text whole, and a name must come from one line', () => {
+  const blank = cutPosting(pageText, { ...pointers, first_line: 5, last_line: 5 })
+  expect(blank.description).toBe(pageText)
+  // The end of one line and the start of the next, put together by the model.
+  const joined = cutPosting(pageText, { ...pointers, company: 'Acme Robotics Sign up' })
+  expect(joined.company).toBe('')
+})
+
 test('the schema wants whole line numbers', () => {
   expect(problems(pointers, POINTERS_SCHEMA)).toEqual([])
   expect(problems({ ...pointers, first_line: '3' }, POINTERS_SCHEMA)).toHaveLength(1)

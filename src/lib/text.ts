@@ -108,6 +108,8 @@ const en = {
   'jd.fetchHint':
     'Reads the posting from {site}. You are asked before the app contacts a website for the first time',
   'jd.fetchNeedsLink': 'Or fill in the link of the posting above, to fetch it from its page',
+  'jd.fetchLate':
+    'The link or the description changed while the page was being fetched, so what was fetched was not saved',
   'jd.fetchEmpty':
     'The page held no posting the app could read. Some sites draw their pages with scripts or ask visitors to sign in. Open the posting in your browser, copy it, and paste it here',
   'jd.trim': 'Trim with the language model',
@@ -169,16 +171,18 @@ const en = {
   'fit.rerun': 'Run again',
   'send.title': 'Send this to {host}?',
   'send.body':
-    'Everything below leaves your computer and is handled under the provider\u2019s own terms.',
+    'Everything below leaves your computer and is handled under the provider\u2019s own terms. If the answer comes back in a form the app cannot read, the same text goes to the same model again, with a note on what was wrong: at most three requests in all.',
   'send.send': 'Send',
   'send.content': 'What is sent',
   'send.instructions': 'The instructions sent with it',
   'analysis.waiting': 'Waiting for {model}, {seconds}s',
   'fit.score': 'Fit: {percent}',
   'fit.stale':
-    'The job description or the résumé sent has changed since this check. Run it again to update the score',
+    'The posting, its role or company, or the résumé sent has changed since this check. Run it again to update the score',
   'fit.mustHaves': 'Must-haves covered: {score} of {total}',
   'fit.niceToHaves': 'Nice-to-haves covered: {score} of {total}',
+  'analysis.gone':
+    'An application this was about has been deleted or replaced in the meantime, so the result was not saved',
   'analysis.meta': '{model}, {date}',
   'analysis.usage': '{input} tokens read, {output} written',
   'analysis.cost': 'about {cost}',
@@ -247,6 +251,10 @@ const en = {
   'interview.markOne': 'Mark this answer',
   'interview.markAgain': 'Mark again',
   'interview.changed': 'Changed since it was marked. What is below is about the earlier version',
+  'interview.changedMeanwhile':
+    'This interview changed while it was being marked, so the marks were not saved. Mark it again',
+  'interview.someUnmarked':
+    'The model did not mark every answer clearly. The marks it did give are saved. Finish again to mark the rest',
   'interview.tries': 'marked {n} times',
   'interview.answerHere': 'Type or dictate your answer',
   'interview.dictation':
@@ -279,9 +287,9 @@ const en = {
   'skills.compare': 'What to compare',
   'skills.cv': 'Résumé',
   'skills.applications': 'Applications',
-  'skills.otherCv': 'fit check made with another résumé',
+  'skills.otherCv': 'fit check made with another résumé, or before this one was edited',
   'skills.judged':
-    'Fit checks made with another résumé: {n}. The résumé chosen here is sent along, so that the model can judge their requirements against it',
+    'Fit checks that do not speak for the résumé chosen here: {n}. That résumé is sent along, so that the model can judge their requirements against it',
   'skills.source': '{n} of {total} chosen. Only applications with a fit check are listed',
   'skills.noneChosen': 'Choose at least one application to compare',
   'skills.run': 'Work out skills',
@@ -297,7 +305,7 @@ const en = {
   'skills.alsoCovered': 'Asked for and covered in {n} more',
   'skills.met': 'covered',
   'skills.unmet': 'not covered',
-  'skills.wording': 'In the words of the postings',
+  'skills.wording': 'The requirements behind it',
   'skills.leftOut': 'Not counted as skills: {n}',
   'skills.caveat':
     'Sorted into skills by a language model, counted by the app. It only knows the applications that have had a fit check, and it inherits their mistakes',
@@ -321,7 +329,8 @@ const en = {
   'llm.save': 'Save',
   'llm.remove': 'Remove',
   'llm.hosted': 'Using {model} at {host}. What you analyse leaves this computer',
-  'llm.local': 'Using {model} on this computer. Nothing you analyse leaves it',
+  'llm.local':
+    'Using {model} through a server on this computer. The app sends what you analyse there and nowhere else',
   'llm.priceInput': 'Per million tokens read (US$)',
   'llm.priceOutput': 'Per million tokens written (US$)',
   'llm.priceHint':
@@ -331,8 +340,9 @@ const en = {
 
   'log.heading': 'Outbound activity',
   'log.state': '{n} requests',
+  'log.stateLatest': 'Latest {n} requests',
   'log.none': 'Nothing sent',
-  'log.intro': 'Every request this app has sent, newest first',
+  'log.intro': 'What this app has sent, newest first. Only the latest 200 requests are shown',
   'log.empty': 'Nothing has been sent from this computer',
   'log.when': 'When',
   'log.host': 'To',
@@ -385,7 +395,7 @@ const en = {
   'help.quiet':
     'When nothing has happened on an application for this many days, its status becomes "No reply" or "Went quiet", so you can see which ones to chase or close',
   'help.provider':
-    'Who runs the model. A hosted provider such as Mistral receives what you analyse and bills you for it. "On this computer" is a model you run yourself, for example with Ollama: slower and free, and nothing leaves your machine',
+    'Who runs the model. A hosted provider such as Mistral receives what you analyse and bills you for it. "On this computer" is a model you run yourself, for example with Ollama: slower and free. The app then sends nothing out, but a server such as Ollama can itself be set to use a model in the cloud',
   'help.model':
     'The name of the model exactly as the provider writes it, for example mistral-medium-latest. Larger models judge better and cost more',
   'help.address':

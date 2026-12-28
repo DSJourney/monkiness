@@ -1,4 +1,4 @@
-import { execute, query } from './db'
+import { execute, executeAll, query } from './db'
 
 export type JobDescription = { id: number; text: string; captured_at: string }
 
@@ -14,15 +14,43 @@ export async function getJobDescription(applicationId: number): Promise<JobDescr
 
 /** Saves the description; saving empty text removes it. The capture date is the first save. */
 export async function saveJobDescription(applicationId: number, title: string, text: string) {
-  const existing = await getJobDescription(applicationId)
   if (!text.trim()) {
-    if (existing) await execute('DELETE FROM documents WHERE id = ?1', [existing.id])
-  } else if (existing) {
-    await execute('UPDATE documents SET text = ?1 WHERE id = ?2', [text, existing.id])
-  } else {
-    await execute(
-      "INSERT INTO documents (kind, application_id, title, text) VALUES ('jd', ?1, ?2, ?3)",
-      [applicationId, title, text],
-    )
+    await execute("DELETE FROM documents WHERE kind = 'jd' AND application_id = ?1", [applicationId])
+    return
   }
+  // One change, so that two saves close together cannot both find none and add one each.
+  await executeAll([
+    {
+      sql: "UPDATE documents SET text = ?2 WHERE kind = 'jd' AND application_id = ?1",
+      params: [applicationId, text],
+    },
+    {
+      sql: `INSERT INTO documents (kind, application_id, title, text)
+            SELECT 'jd', ?1, ?2, ?3 WHERE NOT EXISTS
+              (SELECT 1 FROM documents WHERE kind = 'jd' AND application_id = ?1)`,
+      params: [applicationId, title, text],
+    },
+  ])
+}
+
+/**
+ * Saves a description fetched from an application's link, with the page it came from. A page
+ * takes a while to arrive: if by then the application has a description or another link, the
+ * text is not saved and the answer is false.
+ */
+export async function saveFetchedDescription(
+  applicationId: number,
+  title: string,
+  text: string,
+  link: string,
+  sourceUrl: string,
+): Promise<boolean> {
+  const { rows_affected } = await execute(
+    `INSERT INTO documents (kind, application_id, title, text, source_url)
+     SELECT 'jd', id, ?2, ?3, ?5 FROM applications
+     WHERE id = ?1 AND url = ?4 AND NOT EXISTS
+       (SELECT 1 FROM documents WHERE kind = 'jd' AND application_id = ?1)`,
+    [applicationId, title, text, link, sourceUrl],
+  )
+  return rows_affected > 0
 }

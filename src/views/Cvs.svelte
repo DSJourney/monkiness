@@ -1,8 +1,10 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core'
+  import { onDestroy } from 'svelte'
   import { confirmDelete } from '../lib/confirm.svelte'
   import { addCv, deleteCv, getCvText, importCv, listCvs, updateCv, type Cv } from '../lib/cv'
   import { formatting, shortcutHint } from '../lib/formatting'
+  import { beforeLeaving } from '../lib/nav.svelte'
   import { todayIso } from '../lib/status'
   import { formatDate, formatMoment, t } from '../lib/text'
   import { tidyText } from '../lib/tidy'
@@ -38,12 +40,17 @@
     loaded = true
   }
 
+  /** Whether nothing would be lost by turning to something else; says so when it would. */
+  function nothingUnsaved() {
+    if (unsaved) message = t('cv.unsaved')
+    return !unsaved
+  }
+
+  onDestroy(beforeLeaving(nothingUnsaved))
+
   /** Shows a version, or none. Refused while there are unsaved edits, so none are lost. */
   async function select(id: number | undefined) {
-    if (unsaved) {
-      message = t('cv.unsaved')
-      return
-    }
+    if (!nothingUnsaved()) return
     selectedId = id
     text = id === undefined ? '' : await getCvText(id)
     draft = text
@@ -64,7 +71,7 @@
 
   const startBlank = () =>
     attempt(async () => {
-      if (unsaved) return void (message = t('cv.unsaved'))
+      if (!nothingUnsaved()) return
       const id = await addCv(t('cv.untitled', { date: formatDate(todayIso()) }), '')
       await reload()
       await select(id)

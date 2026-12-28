@@ -9,7 +9,7 @@ export type LlmStatus = {
   base_url: string
   model: string
   host: string
-  /** Runs on this computer, so nothing sent to it leaves. */
+  /** Served from this computer, so the app itself sends nothing out. */
   local: boolean
   key_saved: boolean
 }
@@ -65,11 +65,13 @@ export function parseReply(text: string): unknown {
 }
 
 /**
- * Sends a conversation and returns the model's answer, checked against `schema`.
+ * Sends a conversation to `model` and returns its answer, checked against `schema`.
  * A reply that does not fit is sent back once with what is wrong; a second miss is an error.
- * `usage` adds up every request this took.
+ * Every request this takes goes to the model the user was shown: the app shell refuses if
+ * another has been set up since. `usage` adds them all up.
  */
 export async function askJson<Answer>(
+  model: Pick<LlmStatus, 'base_url' | 'model'>,
   purpose: string,
   messages: Message[],
   name: string,
@@ -77,13 +79,15 @@ export async function askJson<Answer>(
   signal?: AbortSignal,
 ): Promise<{ answer: Answer; usage: Usage }> {
   const usage: Usage = { input: 0, output: 0 }
+  const approved = { base_url: model.base_url, model: model.model }
   const send = async (conversation: Message[], format: object): Promise<string> => {
+    if (signal?.aborted) throw new Error('Cancelled.')
     const id = crypto.randomUUID()
     const cancel = () => void invoke('llm_cancel', { id })
     signal?.addEventListener('abort', cancel)
     try {
       const body = { messages: conversation, response_format: format, temperature: 0.2 }
-      const response = await invoke('llm_request', { id, purpose, body })
+      const response = await invoke('llm_request', { id, purpose, approved, body })
       const used = usageOf(response)
       usage.input += used.input
       usage.output += used.output

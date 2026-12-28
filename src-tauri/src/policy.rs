@@ -21,6 +21,21 @@ pub struct Llm {
     /// Settings does not have to open the credential store.
     #[serde(default)]
     pub key_saved: bool,
+    /// The entry of the credential store that key is in, which names the host it was entered
+    /// for. A policy from before keys were kept by host has them all under one name.
+    #[serde(default = "shared_key_account")]
+    pub key_account: String,
+}
+
+const KEY_ACCOUNT: &str = "language-model-api-key";
+
+fn shared_key_account() -> String {
+    KEY_ACCOUNT.into()
+}
+
+/// Where the key for a host is kept, so that one host's key can never be read for another.
+pub fn key_account(host: &str) -> String {
+    format!("{KEY_ACCOUNT}:{host}")
 }
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Debug)]
@@ -83,16 +98,26 @@ impl Store {
         Ok(())
     }
 
+    fn open_log(&self) -> std::io::Result<std::fs::File> {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.log_path)
+    }
+
+    /// Refuses a request that could not be written down: checked before anything is sent.
+    pub fn can_record(&self) -> Result<(), String> {
+        self.open_log().map(|_| ()).map_err(|e| {
+            format!("The record of outbound requests cannot be written, so nothing was sent: {e}")
+        })
+    }
+
     /// Appends to the log. A failure to log must not hide the request's own result.
     pub fn record(&self, entry: &LogEntry) {
         let Ok(line) = serde_json::to_string(entry) else {
             return;
         };
-        if let Ok(mut file) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.log_path)
-        {
+        if let Ok(mut file) = self.open_log() {
             let _ = writeln!(file, "{line}");
         }
     }
@@ -322,6 +347,7 @@ mod tests {
             base_url: "https://api.mistral.ai/v1".into(),
             model: "m".into(),
             key_saved: true,
+            key_account: key_account("api.mistral.ai"),
         };
         Store::open(dir.path(), false)
             .update(|p| {
@@ -334,6 +360,19 @@ mod tests {
         assert_eq!(reopened.llm, Some(llm));
         assert_eq!(reopened.sites, vec!["example.com"]);
         assert_eq!(Store::open(dir.path(), true).get(), Policy::default());
+    }
+
+    #[test]
+    fn a_policy_from_before_keys_were_kept_by_host_still_finds_its_key() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("policy.json"),
+            r#"{"llm":{"base_url":"https://api.mistral.ai/v1","model":"m","key_saved":true}}"#,
+        )
+        .unwrap();
+        let llm = Store::open(dir.path(), false).get().llm.unwrap();
+        assert!(llm.key_saved);
+        assert_eq!(llm.key_account, "language-model-api-key");
     }
 
     #[test]

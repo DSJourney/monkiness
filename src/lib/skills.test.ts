@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import type { Requirement } from './fit'
+import { cvFingerprint, type Requirement } from './fit'
 import { problems } from './schema'
 import {
   confirmed,
@@ -119,6 +119,14 @@ test('a check made against another résumé leaves its requirements to be judged
   expect(inputs.cv).toBeUndefined()
 })
 
+test('a check stops speaking for a résumé whose text has been edited since', () => {
+  const noted = [{ ...checks[0], cv: cvFingerprint(resume.text) }]
+  expect(inputsOf(noted, resume).asked.map((item) => item.met)).toEqual([true, false])
+  const edited = { id: 1, text: 'Skills\nNone of those' }
+  expect(inputsOf(noted, edited).asked.map((item) => item.met)).toEqual([null, null])
+  expect(sameInputs(inputsOf(noted, resume), inputsOf(noted, edited))).toBe(false)
+})
+
 test('the résumé is sent only with requirements to judge, and names which', () => {
   const [system, user] = skillsMessages(against.asked, resume.text, 'English')
   expect(system.content).toContain('<judge>')
@@ -133,6 +141,7 @@ test('a verdict from the model counts only with a quote that is in the résumé'
       { requirement: 'r9', evidence: 'Python - five  years of scripting' },
       { requirement: 'r10', evidence: 'SQL: expert' }, // not what the résumé says
       { requirement: 'r7', evidence: '' },
+      { requirement: 'r8', evidence: '**' }, // nothing but formatting
       { requirement: 'r1', evidence: 'SQL: advanced' }, // not one it was asked to judge
     ],
   }
@@ -169,6 +178,17 @@ test('a skill met wherever it is asked for is listed as covered, most asked firs
     ['SQL', [2, 7, 9], 2.5],
     ['Scripting', [9], 1],
   ])
+})
+
+test('two groups under one name are counted as one skill', () => {
+  const { develop } = rankSkills({
+    asked: inputs.asked,
+    skills: [
+      { name: 'Cloud', requirements: ['r6'] },
+      { name: ' cloud', requirements: ['r7', 'r6'] },
+    ],
+  })
+  expect(develop.map((skill) => [skill.name, skill.lackingIds])).toEqual([['Cloud', [7, 9]]])
 })
 
 test('an invented reference is dropped, and a requirement counts for one skill only', () => {

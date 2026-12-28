@@ -90,6 +90,7 @@ test('a question that does not hold together is dropped', () => {
     { ...choice, right: ['Left join', 'Inner join'] },
     { ...choice, right: [] },
     { ...choice, options: ['Left join', 'Left join', 'Inner join'] },
+    { ...choice, options: ['Inner join', 'Cross join', 'Self join', ' '], right: [''] },
     { ...choice, requirement: 'r3' },
     { ...choice, requirement: 'SQL' },
     { ...multiple, right: ['A join'] },
@@ -151,7 +152,7 @@ test('a point counts only when its quote is in the answer', () => {
     feedback: 'Ok.',
   })
   expect(scoreOf({ ...interview, marks, finished: true })).toBeCloseTo((1 + 1 + 1 / 3) / 3)
-  expect(() => marksOf({ marks: [] }, interview, toMark(interview))).toThrow('did not mark every')
+  expect(() => marksOf({ marks: [] }, interview, toMark(interview))).toThrow('did not say which')
 })
 
 test('marks under a wrong reference are taken in the order asked, if none is missing', () => {
@@ -166,7 +167,24 @@ test('marks under a wrong reference are taken in the order asked, if none is mis
 
   const swapped = [mark('q4', 'I cut churn'), mark(' q3 ', 'the true figure')]
   expect(marksOf({ marks: swapped }, interview, open).q3.quotes[0]).toBe('the true figure')
-  expect(() => marksOf({ marks: [mark('q1', '')] }, interview, open)).toThrow('did not mark every')
+  expect(() => marksOf({ marks: [mark('q1', '')] }, interview, open)).toThrow('did not say which')
+})
+
+test('feedback never lands on another answer when only some references match', () => {
+  const interview = { ...answered(), answers: { q3: [said], q4: ['I cut churn.'], q5: ['Yes.'] } }
+  const third = interview.questions[2]
+  interview.questions.push({ ...third, id: 'q4' }, { ...third, id: 'q5' })
+  const open = toMark(interview)
+  const mark = (item: string, feedback: string) => ({ item, quotes: [], feedback })
+
+  // One left over on each side: they belong together, whatever the order.
+  const one = { marks: [mark('q4', 'four'), mark('q5', 'five'), mark('?', 'three')] }
+  const marks = marksOf(one, interview, open)
+  expect(open.map(({ id }) => marks[id].feedback)).toEqual(['three', 'four', 'five'])
+
+  // Two left over: which is which cannot be told, so neither is used.
+  const two = { marks: [mark('q4', 'four'), mark('?', 'a'), mark('??', 'b')] }
+  expect(Object.keys(marksOf(two, interview, open))).toEqual(['q4'])
 })
 
 test('a mark holds only for the answer it was made for, and counts the tries', () => {

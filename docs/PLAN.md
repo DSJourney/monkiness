@@ -43,7 +43,7 @@ Non-goals: multi-user, sync, cloud backup, mobile, auto-applying, auto-messaging
 | D1 | Tauri 2 + Svelte 5 + TypeScript + SQLite | Rust and Node are installed, Xcode is not. Small binary, runs on macOS and Windows. |
 | D2 | Svelte with Vite; no SvelteKit, router or component library; plain CSS with design tokens | One window, five views. |
 | D3 | One SQLite file holds all user data, including CV files and saved descriptions | Export is copying one file. |
-| D4 | Rust is a thin policy layer (target under ~500 lines); all domain logic is TypeScript | Rust is the only code that can touch network, disk and secrets. |
+| D4 | Rust is a thin policy layer; all domain logic is TypeScript | Rust is the only code that can touch network, disk and secrets. |
 | D5 | The webview has no network access (CSP). Every outbound request goes through one Rust module, `egress` | One place for consent, host rules, rate limits and logging. |
 | D6 | **Policy state is owned by Rust and is not reachable through SQL.** Consent grants, approved hosts, the LLM endpoint and the egress log live in files only Rust reads and writes. Grants are given in native OS dialogs raised by Rust | Closes the hole where a script in the webview could grant itself consent and send the database anywhere. |
 | D7 | Application status is derived from events by explicit rules (section 5), never stored | One source of truth for table, timeline and funnel. |
@@ -370,7 +370,7 @@ Proposed default: a hosted provider chosen by the owner (O2), with local support
 ### Requests
 
 - Body built in TypeScript, sent by Rust. Timeout 120 seconds hosted, 10 minutes local. Every request can be cancelled.
-- Output is requested as JSON matching a schema and **validated in code**; on failure, one retry that includes the validation error, then a clear error to the user. Providers differ in how strictly they enforce schemas (A9).
+- Output is requested as JSON matching a schema and **validated in code**; on failure, one retry that includes the validation error, then a clear error to the user. The confirmation says that this can happen, and every request names the model it was confirmed for, which Rust checks. Providers differ in how strictly they enforce schemas (A9).
 - No streaming in v1; the UI shows elapsed time and Cancel.
 - The prompt asks for output in the interface language.
 
@@ -526,9 +526,11 @@ Each phase is reviewed by the owner before the next starts. The owner chose to w
 - The interface and the model instructions say "résumé" where they said "CV", at the owner's request. Code, the database and this plan keep the shorter word.
 - Schema version 3. A database made by this build cannot be opened by an earlier build, which says so and stops; an older export is brought up to date when imported.
 
+- Code review by a second model (2026-12-27), of commit 4be4262. Section 15 records what was taken from it.
+
 **Repo hygiene (phase 0).** CI runs every check on each push to `main`. `.gitignore` excludes databases, exports, PDFs outside the fixtures folder, and environment files. Fixtures are synthetic: invented companies, a made-up CV. The coding agent is restricted by instruction to this one repository.
 
-Tests: Vitest for pure logic (status rules, funnel paths, bucketing, matcher, dedupe, quote normalisation, HTML parsers on saved fixtures); Rust unit tests for the egress and policy rules. No end-to-end UI suite in v1.
+Tests: Vitest for pure logic (status rules, funnel paths, bucketing, matcher, dedupe, quote normalisation, HTML parsers on saved fixtures); Rust unit tests for the egress and policy rules. Views whose work can outlive them are tested mounted, against the real migrations in an in-memory SQLite and a stand-in for the app shell (`src/test/shell.ts`). No end-to-end UI suite in v1.
 
 ## 10. Job sources: feasibility
 
@@ -568,7 +570,7 @@ Six requests from the owner's home connection, 3 seconds apart, sent with the pl
 | A2 | **Consistent, not proven.** A non-preset window (`r7200`) was accepted. The 1-hour and 2-hour result sets shared 8 of 10 postings and neither shared any with the 24-hour set, so the value does change what is returned. The exact cut-off was not checked. |
 | A3 | **Holds.** The logged-out posting page returned the full description (about 6,000 characters) and three criteria fields. It carries no `JobPosting` structured data, so the LinkedIn parser reads the page markup. |
 | A4 | **Early warning.** The very first request was answered 429; the same request succeeded a few seconds later. Throttling is intermittent even at trivial volume, so a 429 is a routine outcome to retry on the next scheduled run, not an error to show as failure. |
-| A6 | **Holds.** In a build with the production policy, `fetch`, image loading, WebSocket and `eval` were all blocked from the webview while IPC kept working. Repeatable with `VITE_SELFTEST=1 npm run tauri build -- --debug`. |
+| A6 | **Holds.** In a build with the production policy, `fetch`, image loading, WebSocket and `eval` were all blocked from the webview while IPC kept working. Run again on 2026-12-27 with a stricter test, which also tries to navigate the window away: all five blocked. Repeatable with `VITE_SELFTEST=1 npm run tauri build -- --debug`. |
 | A11 | **Holds.** The Rust build directory is 3.1 GB after debug and test builds; 13 GB remained free. A release build will add to this. |
 
 One build finding: `tauri-plugin-dialog` and `tauri` currently pin different `gtk` versions for Linux. The plugin is used with its portal backend to avoid the clash; macOS and Windows are unaffected.
@@ -627,3 +629,33 @@ For the owner:
 | Q12 cut CSV import and raw HTML | **Accepted** |
 | Q13 LLM features before charts | **Accepted.** Phases reordered |
 | Q14 sanitiser, repo workflow, unslop timing | **Accepted**, and taken further: no Markdown or HTML rendering at all (D14). Branch protection not assumed, since it depends on the repository's visibility and plan |
+
+## 15. Code review of 2026-12-27
+
+A second model reviewed the code. Its findings were checked against the source before anything was changed.
+
+| Finding | Outcome |
+|---|---|
+| 1 Retries could follow a changed model setting to another recipient | **Accepted.** Each request names the address and model the user was shown; Rust sends it there or nowhere, and drops any field the app does not use. The automatic format fallback and single correction are **kept**: they repeat what was confirmed, to the same recipient, and the confirmation now says so |
+| 2 A key could end up with another provider | **Accepted.** Keys are kept by host and the policy names the entry in use. A key stored by an earlier build keeps working. The form forgets a typed key when the address changes or the user says no |
+| 3 A late mark could overwrite newer answers | **Accepted.** Leaving cancels the marking, and marks are saved only over the version that was sent |
+| 4 A late analysis could be saved into a replaced database | **Accepted**, by a narrower rule than a database generation: a result is saved only if every application it is about still exists with the same number and creation time. This also covers an application deleted and its number reused |
+| 5 Export and import replaced files before the new ones were good | **Accepted.** Both work on a staged copy, checked and then swapped in |
+| 6 The sidebar discarded résumé edits | **Accepted**, by refusing to leave with the message the view already used. Closing the window is not covered |
+| 7 A late fetch could replace typed text, or pair one link with another's posting | **Accepted.** The page's final address is now kept with the description |
+| 8 The interface could run any SQL | **Accepted.** An SQLite authorizer allows reading and changing rows only. Without it ATTACH and VACUUM INTO could read and write other files |
+| 9 Import accepted unreadable records | **Accepted in part.** Import checks columns and references. A damaged analysis or interview is skipped when read, not a reason to refuse the file |
+| 10 Adding an application was several commits | **Accepted.** One transaction |
+| 11 Cancelling stopped working once headers arrived | **Accepted** |
+| 12 Formatting marks counted as a quote | **Accepted** |
+| 13 Model-written requirement text is reused in later requests | **Mostly declined.** The user sees that text before it is sent, the model has no tools, and its answers are checked. Asking for a source passage beside each requirement can be added if a bad case turns up. The label that called it the postings' own words is corrected |
+| 14 Repeated ids or names broke a view | **Accepted.** Ids are given by the app; groups with one name are merged |
+| 15 One unknown reference moved feedback to another answer | **Accepted**, except that where no reference matches at all and the counts agree, the order asked is still used, which is what a real model needed |
+| 16 Staleness missed the role, the company and an edited résumé | **Accepted.** Checks made before this keep their score and are compared on what they noted. Skills and Interviews do not yet flag an out-of-date fit check |
+| 17 The log could hold response text and miss entries | **Accepted.** The log keeps the app's own words and the status only, and a request that cannot be logged is not sent |
+| 18 Blank options, blank cuts | **Accepted**, without enforcing how many options or criteria a question has: a usable question is better kept |
+| 19 README and self-test claimed too much | **Accepted.** The window is also kept from navigating away, which the content policy does not prevent |
+
+Found while checking, and not in the review: a fit check or a fetched posting that finished after the user had opened another application was saved for **that** application. Both now keep to the one they were started on.
+
+Not taken up: a unique index for descriptions (saving is now one transaction, so a second cannot appear, and a migration would lock out earlier builds), log rotation and further language work, which belong to phases 5 and 6.

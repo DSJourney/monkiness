@@ -3,7 +3,7 @@
 // a document made by DOMParser is inert, so its scripts never run and nothing in it loads.
 
 import { invoke } from '@tauri-apps/api/core'
-import { comparable } from './fit'
+import { comparable, isQuoted } from './fit'
 import { askJson, type LlmStatus, type Message, type Usage } from './llm'
 import { htmlToMarked } from './richtext'
 import type { Schema } from './schema'
@@ -36,10 +36,11 @@ export function siteOf(link: string | null): string {
 /** Less text than this is a page that shows nothing without scripts or a sign-in. */
 const MIN_LENGTH = 200
 
-/** The markup of a web page, or null if the user did not allow its website. */
-export async function fetchPage(url: string): Promise<string | null> {
-  return (await invoke<{ html: string } | null>('page_fetch', { url }))?.html ?? null
-}
+/** A web page: its markup, and the address it was found at after any redirects. */
+export type Page = { url: string; html: string }
+
+/** Fetches a web page; null if the user did not allow its website. */
+export const fetchPage = (url: string) => invoke<Page | null>('page_fetch', { url })
 
 /** The websites the user has allowed pages to be fetched from. */
 export const approvedSites = () => invoke<string[]>('page_sites')
@@ -179,18 +180,20 @@ export function pointerMessages(pageText: string): Message[] {
 
 /**
  * Cuts the page text where the model pointed, and keeps the title, company and location it
- * reported only where the page really says them. Line numbers that make no sense leave the
- * text whole.
+ * reported only where one line that was sent really says them. Line numbers that make no
+ * sense, or that point at nothing but blank lines, leave the text whole.
  */
 export function cutPosting(pageText: string, pointers: Pointers): Posting {
   const lines = pageText.split('\n')
   const { first_line: first, last_line: last } = pointers
-  const sensible = first >= 1 && first <= last && last <= sentLines(pageText).length
-  const haystack = comparable(pageText)
+  const sent = sentLines(pageText)
+  const sensible = first >= 1 && first <= last && last <= sent.length
+  const cut = sensible ? lines.slice(first - 1, last).join('\n').trim() : ''
+  const comparableLines = sent.map(comparable)
   const stated = (value: string) =>
-    comparable(value) && haystack.includes(comparable(value)) ? line(value) : ''
+    comparableLines.some((text) => isQuoted(value, text)) ? line(value) : ''
   return {
-    description: (sensible ? lines.slice(first - 1, last) : lines).join('\n').trim(),
+    description: cut || pageText.trim(),
     source: 'page',
     title: stated(pointers.title),
     company: stated(pointers.company),
@@ -205,9 +208,17 @@ export function cutPosting(pageText: string, pointers: Pointers): Posting {
 export async function trimWithModel(
   model: LlmStatus,
   pageText: string,
+  signal: AbortSignal,
 ): Promise<{ posting: Posting; usage: Usage } | null> {
   const messages = pointerMessages(pageText)
   if (!(await confirmSend(model, messages))) return null
-  const { answer, usage } = await askJson<Pointers>('extract', messages, 'posting', POINTERS_SCHEMA)
+  const { answer, usage } = await askJson<Pointers>(
+    model,
+    'extract',
+    messages,
+    'posting',
+    POINTERS_SCHEMA,
+    signal,
+  )
   return { posting: cutPosting(pageText, answer), usage }
 }

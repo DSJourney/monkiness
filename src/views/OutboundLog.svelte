@@ -12,6 +12,9 @@
     outcome: string
   }
 
+  // The app shell hands over no more than this many.
+  const LATEST = 200
+
   let entries = $state<Entry[]>([])
   invoke<Entry[]>('outbound_log').then((log) => (entries = log))
 
@@ -29,7 +32,10 @@
 <Fold
   title={t('log.heading')}
   help={t('help.log')}
-  state={t(entries.length ? 'log.state' : 'log.none', { n: entries.length })}
+  state={t(
+    entries.length === LATEST ? 'log.stateLatest' : entries.length ? 'log.state' : 'log.none',
+    { n: entries.length },
+  )}
 >
   <p class="secondary">{t(entries.length ? 'log.intro' : 'log.empty')}</p>
   {#if entries.length}

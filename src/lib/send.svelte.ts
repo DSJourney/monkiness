@@ -7,7 +7,10 @@ type Request = { host: string; messages: Message[]; settle: (confirmed: boolean)
 
 export const sending = $state<{ request: Request | null }>({ request: null })
 
-/** Resolves to the user's answer. A model on this computer sends nothing away: no question. */
+/**
+ * Resolves to the user's answer. No question for a model on this computer: what its server may
+ * pass on is said once, in the native dialog that approves it.
+ */
 export function confirmSend(model: LlmStatus, messages: Message[]): Promise<boolean> {
   if (model.local) return Promise.resolve(true)
   return new Promise((resolve) => {
