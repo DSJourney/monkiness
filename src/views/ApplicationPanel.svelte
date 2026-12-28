@@ -3,6 +3,7 @@
     CHANNELS,
     WORK_MODES,
     addEvent,
+    completeAction,
     deleteApplication,
     deleteEvent,
     updateApplication,
@@ -17,6 +18,8 @@
   import { toneOf } from '../lib/tracker'
   import CvMatch from './CvMatch.svelte'
   import FitCheck from './FitCheck.svelte'
+  import Preparation from './Preparation.svelte'
+  import Preferences from './Preferences.svelte'
   import JobDescription from './JobDescription.svelte'
 
   let {
@@ -28,6 +31,8 @@
   type TextControl = Event & { currentTarget: HTMLInputElement | HTMLTextAreaElement }
   type Choice = Event & { currentTarget: HTMLSelectElement }
 
+  let preparing = $state(false)
+  let comparing = $state(false)
   let error = $state('')
   let description = $state<string | null>(null)
   // Suggests the likely next event; choosing another in the list overrides it.
@@ -45,9 +50,11 @@
     }
   }
 
-  const saveText =
-    (field: 'location' | 'url' | 'referral' | 'salary_note' | 'notes') => (event: TextControl) =>
-      save(updateApplication(application.id, field, event.currentTarget.value.trim() || null))
+  type TextField = 'location' | 'url' | 'referral' | 'salary_note' | 'notes'
+    | 'next_action' | 'due_on' | 'questions_to_ask'
+
+  const saveText = (field: TextField) => (event: TextControl) =>
+    save(updateApplication(application.id, field, event.currentTarget.value.trim() || null))
 
   // Company and role cannot be empty: an emptied field goes back to what it was.
   const saveRequired = (field: 'company' | 'role') => (event: TextControl) => {
@@ -96,6 +103,33 @@
   <p class="status" data-tone={toneOf(application.summary.status)}>
     {t(`status.${application.summary.status}`)}
   </p>
+
+  <section>
+    <label class="field">
+      <span>{t('plan.action')}</span>
+      <input value={application.next_action} onchange={saveText('next_action')} />
+    </label>
+    <div class="add">
+      <label class="field inline">
+        {t('plan.due')}
+        <input type="date" value={application.due_on ?? ''} onchange={saveText('due_on')} />
+      </label>
+      {#if application.next_action || application.due_on}
+        <button onclick={() => save(completeAction(application.id))}>{t('plan.done')}</button>
+      {/if}
+    </div>
+  </section>
+
+  <div class="add">
+    <button onclick={() => (preparing = true)}>{t('prep.title')}</button>
+    <button onclick={() => (comparing = true)}>{t('want.title')}</button>
+  </div>
+  {#if preparing}
+    <Preparation {application} {description} onclose={() => (preparing = false)} />
+  {/if}
+  {#if comparing}
+    <Preferences {application} {description} onclose={() => (comparing = false)} />
+  {/if}
 
   <section>
     <h2>{t('events.title')}</h2>
@@ -223,6 +257,10 @@
     <label class="field wide">
       <span>{t('field.notes')}</span>
       <textarea value={application.notes} onchange={saveText('notes')}></textarea>
+    </label>
+    <label class="field wide">
+      <span>{t('prep.ask')}</span>
+      <textarea value={application.questions_to_ask} onchange={saveText('questions_to_ask')}></textarea>
     </label>
   </section>
 

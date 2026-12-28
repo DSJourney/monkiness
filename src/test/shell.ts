@@ -35,7 +35,7 @@ export function shell() {
   // What a command answers at once, for the test to add to.
   const answers: Record<string, (payload: Record<string, unknown>) => unknown> = {
     llm_status: () => MODEL,
-    app_info: () => ({ data_path: '', schema_version: 3, development: false }),
+    app_info: () => ({ data_path: '', schema_version: 4, development: false }),
     outbound_log: () => [],
     page_sites: () => [],
   }

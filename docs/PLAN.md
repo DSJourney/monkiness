@@ -659,3 +659,13 @@ A second model reviewed the code. Its findings were checked against the source b
 Found while checking, and not in the review: a fit check or a fetched posting that finished after the user had opened another application was saved for **that** application. Both now keep to the one they were started on.
 
 Not taken up: a unique index for descriptions (saving is now one transaction, so a second cannot appear, and a migration would lock out earlier builds), log rotation and further language work, which belong to phases 5 and 6.
+
+## 16. Planning and interview preparation
+
+The tracker has one next action per application, with an optional local calendar date. A date by itself means follow up. Today counts overdue actions and those due today. It also shows upcoming and undated items. There is no scheduler. Completing a task clears both fields in one update. Only events affect status.
+
+The reverse fit check answers “Does this job fit me?” Preferences and their inclusion flags are shared in settings. Importance stays local. Each explicit comparison uses the existing model gate, confirmation and cancellation, and sends the saved posting and the selected texts with local item numbers. Closing the sheet cancels a pending request. A missing or ambiguous match or a quote absent from the posting becomes unknown. The app counts outcomes. Quote presence cannot establish whether the interpretation is correct.
+
+Migration 4 adds four nullable application columns for the action, due date, questions for the employer and latest comparison. The comparison stores a snapshot of the selected preferences, checked results, model, usage and input fingerprint. Users can replace or delete it. A change to a selected preference, its importance or the posting marks the result stale. Undoing that change restores freshness.
+
+The interview sheet reads existing records on demand and writes nothing. It omits stale fit and preference conclusions, rechecks résumé evidence and draws practice reminders from finished interviews for this application. The system print dialog is available from the sheet, using Tauri's print permission on macOS. No model or site request is part of preparation.

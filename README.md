@@ -14,6 +14,14 @@ The full design is in [docs/PLAN.md](docs/PLAN.md).
 
 Phase 2: applications can be tracked with their event history, a status worked out from those events, search, sorting and CSV export. An application can be started from the posting's link, which fills in what the page says once you have allowed its website. Each can hold its job description, pasted or fetched, and the CV version sent, with an offline check of which terms from the posting the CV contains. With a language model set up, a fit check compares the two requirement by requirement and gives each application a match score, and a skills view ranks what the postings keep asking for that the CV does not show. Mock interviews, in a view of their own, ask about the requirements you pick from a posting, at a difficulty you choose and with any notes you add for the interviewer; the app scores the closed questions itself and has the model comment on the open answers, one at a time or all at the end. Data can be exported and imported as one file. Further features arrive phase by phase as listed in the plan.
 
+### Planning an application
+
+- **Today** shows follow-ups, earliest first, including future and undated tasks. Set a next action, a due date or both in the application. Mark done clears both fields and leaves the event history alone. Search and status filters still apply. The CSV includes these fields and your questions.
+- **Does this job fit me?** saves your preferences across applications. Tick the ones to compare, save, then choose Compare with posting. Only those preference texts and the saved job description are included as user content. The app checks quotes, counts the results and flags changes to the inputs. Read the quotes before relying on the model’s interpretation. Deleting a preference leaves previous comparisons intact. You can delete each comparison separately.
+- **Interview prep** brings the saved material together offline. Add your own questions in the application. Print opens the system print dialog for the entire sheet, including any notes, résumé and posting. Choose a trusted printer or save to a private location.
+
+**Before trying this version**, export a copy with your current build. Opening the database upgrades it to version 4. Older builds cannot open the upgraded file. Preferences, selected items and comparisons travel with a full database export.
+
 ## How it works
 
 Monkiness is two programs in one window. The **interface** (Svelte and TypeScript) draws the screens and does the thinking that needs no special rights; it has no network access. The **app shell** (Rust) is the only part that can touch the disk, the keychain or the network, and it does so on the interface's request, under rules the interface cannot change.

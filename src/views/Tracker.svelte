@@ -4,7 +4,7 @@
   import { toCsv } from '../lib/csv'
   import { todayIso } from '../lib/status'
   import { formatDate, formatPercent, t } from '../lib/text'
-  import { STATUS_ORDER, toneOf, visibleRows, type SortKey, type View } from '../lib/tracker'
+  import { agenda, STATUS_ORDER, toneOf, visibleRows, type SortKey, type View } from '../lib/tracker'
   import ApplicationPanel from './ApplicationPanel.svelte'
   import NewApplication from './NewApplication.svelte'
 
@@ -33,7 +33,11 @@
   let adding = $state(false)
   let message = $state('')
 
-  const shown = $derived(visibleRows(rows, view))
+  let planning = $state(false)
+  let today = $state(todayIso())
+  const filtered = $derived(visibleRows(rows, view))
+  const shown = $derived(planning ? agenda(filtered) : filtered)
+  const due = $derived(filtered.filter((row) => row.due_on && row.due_on <= today).length)
   const selected = $derived(rows.find((row) => row.id === selectedId))
   const panelOpen = $derived(adding || selected !== undefined)
 
@@ -70,6 +74,9 @@
       t('field.url'),
       t('field.salary'),
       t('field.notes'),
+      t('plan.action'),
+      t('plan.due'),
+      t('prep.ask'),
     ]
     const cells = shown.map((row) => [
       row.company,
@@ -86,6 +93,9 @@
       row.url,
       row.salary_note,
       row.notes,
+      row.next_action,
+      row.due_on,
+      row.questions_to_ask,
     ])
     const path = await invoke<string | null>('save_text_file', {
       suggestedName: 'monkiness-applications.csv',
@@ -96,6 +106,8 @@
 
   attempt(reload())
 </script>
+
+<svelte:window onfocus={() => (today = todayIso())} />
 
 <div class="tracker">
   <header>
@@ -120,6 +132,14 @@
 
   {#if rows.length}
     <div class="filters">
+      <button
+        aria-pressed={planning}
+        class:primary={planning}
+        onclick={() => {
+          today = todayIso()
+          planning = !planning
+        }}
+      >{t('plan.today', { due })}</button>
       <input
         type="search"
         placeholder={t('tracker.search')}
@@ -144,8 +164,22 @@
         </div>
       {:else if loaded && !shown.length}
         <div class="empty">
-          <p class="secondary">{t('tracker.noMatch')}</p>
+          <p class="secondary">{t(planning ? 'plan.empty' : 'tracker.noMatch')}</p>
         </div>
+      {:else if loaded && planning}
+        {#each shown as row (row.id)}
+          {@const date = row.due_on}
+          <button class="quiet task" aria-pressed={row.id === selectedId} onclick={() => select(row.id)}>
+            <span class:late={date && date < today}>
+              {t(!date ? 'plan.undated' : date < today ? 'plan.overdue' : date === today ? 'plan.now' : 'plan.later')}
+              <span class="small">{formatDate(date)}</span>
+            </span>
+            <span>
+              {row.next_action || t('plan.follow')}
+              <span class="small">{row.company} · {row.role}</span>
+            </span>
+          </button>
+        {/each}
       {:else if loaded}
         <table class:compact={panelOpen}>
           <thead>
@@ -262,6 +296,30 @@
     flex: 1;
     min-width: 0;
     overflow: auto;
+  }
+
+  .task {
+    width: 100%;
+    height: auto;
+    display: grid;
+    grid-template-columns: 120px 1fr;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    padding: var(--space-3) var(--space-6);
+    border-bottom: 1px solid var(--hairline);
+  }
+
+  .task[aria-pressed='true'] {
+    background: var(--surface-card);
+  }
+
+  .task .small {
+    display: block;
+  }
+
+  .task .late {
+    color: var(--negative);
   }
 
   .empty {

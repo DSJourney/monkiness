@@ -67,7 +67,7 @@ export function visibleRows(rows: Tracked[], view: View): Tracked[] {
   const matches = (row: Tracked) =>
     (view.status === 'all' || row.summary.status === view.status) &&
     (!needle ||
-      [row.company, row.role, row.location, row.referral, row.notes].some((text) =>
+      [row.company, row.role, row.location, row.referral, row.notes, row.next_action].some((text) =>
         text?.toLowerCase().includes(needle),
       ))
 
@@ -79,4 +79,14 @@ export function visibleRows(rows: Tracked[], view: View): Tracked[] {
     const order = typeof x === 'number' ? x - (y as number) : x.localeCompare(y as string)
     return order * direction || a.id - b.id
   })
+}
+
+/** ISO dates sort in calendar order. Undated actions follow the dated ones. */
+export function agenda(rows: Tracked[]) {
+  return rows
+    .filter((row) => row.next_action || row.due_on)
+    .sort((a, b) => {
+      if (!a.due_on || !b.due_on) return Number(!a.due_on) - Number(!b.due_on)
+      return a.due_on.localeCompare(b.due_on)
+    })
 }
