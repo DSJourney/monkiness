@@ -26,6 +26,10 @@ const application = (id: number, company: string, role: string, location: string
   referral: id === 2 ? 'Former colleague in the platform team' : null,
   cover_letter: id % 2,
   salary_note: null,
+  next_action: id === 1 ? 'Prepare questions for the team' : id === 2 ? 'Discuss the offer' : null,
+  due_on: id === 1 ? daysAgo(0) : id === 2 ? daysAgo(-2) : null,
+  questions_to_ask: id === 1 ? 'How does the team choose experiments?' : null,
+  preference_check: null,
   notes: null,
   cv_id: id === 1 ? 1 : null,
   created_at: '2030-01-07T09:00:00Z',
@@ -171,9 +175,14 @@ const fitChecks = () =>
       : []
   })
 
+let preferences = JSON.stringify([
+  { text: 'Mentor junior analysts', importance: 'important', included: true },
+  { text: 'Remote work', importance: 'essential', included: true },
+])
+
 function rows(sql: string, params: unknown[]) {
   if (sql.includes('FROM interviews'))
-    return [...interviews].reverse().map((item) => {
+    return [...interviews].filter((i) => !params[0] || i.application_id === params[0]).reverse().map((item) => {
       const { company, role, created_at } = applications.find(({ id }) => id === item.application_id)!
       return { ...item, company, role, application_created_at: created_at }
     })
@@ -183,6 +192,10 @@ function rows(sql: string, params: unknown[]) {
     return analyses.filter(
       (analysis) => analysis.application_id === params[0] && analysis.kind === params[1],
     )
+  if (sql.includes('FROM settings') && params[0] === 'preferences') return [{ value: preferences }]
+  if (sql.startsWith('SELECT preference_check')) return applications.filter((a) => a.id === params[0])
+  if (sql.startsWith('SELECT title, text FROM documents'))
+    return params[0] === 1 ? [{ title: 'cv-december.pdf', text: cv }] : []
   if (sql.includes('FROM settings') && params[0] === 'llm_prices')
     return [{ value: JSON.stringify({ model: 'mistral-medium-latest', input: 0.5, output: 1.5 }) }]
   if (sql.includes("d.kind = 'cv'"))
@@ -333,6 +346,13 @@ const sites = ['careers.example.com']
 /** Keeps the few changes the preview shows again: interviews, descriptions and analyses. */
 function run(sql: string, params: unknown[]) {
   const done = { rows_affected: 1, last_insert_id: 0 }
+  if (sql.includes('INTO settings') && params[0] === 'preferences') preferences = String(params[1])
+  if (sql.startsWith('UPDATE applications')) {
+    const completed = sql.includes('next_action = NULL')
+    const row = applications.find((a) => a.id === params[completed ? 0 : 1])
+    const field = /SET (\w+) =/.exec(sql)?.[1]
+    if (row && field) Object.assign(row, completed ? { next_action: null, due_on: null } : { [field]: params[0] })
+  }
   if (sql.startsWith('INSERT INTO interviews')) {
     const [application_id, model, content_json] = params
     const id = interviews.length + 1
@@ -374,13 +394,18 @@ mockIPC((command, payload) => {
     body?: { messages: { content: string }[] }
   }
   if (command === 'app_info')
-    return { data_path: '(browser preview)', schema_version: 3, development: true }
+    return { data_path: '(browser preview)', schema_version: 4, development: true }
   if (command === 'db_query') return rows(sql ?? '', params ?? [])
   if (command === 'llm_status')
     return { base_url: 'https://api.mistral.ai/v1', model: 'mistral-medium-latest', host: 'api.mistral.ai', local: false, key_saved: true }
   if (command === 'llm_request') {
     const sent = body?.messages.at(-1)?.content ?? ''
-    const stand = { skills: grouping, extract: pointers, interview: questions, marking }
+    const stand = { skills: grouping, extract: pointers, interview: questions, marking,
+      preferences: () => ({ checks: [
+        { item: 1, verdict: 'meets', quote: 'Mentor two junior analysts' },
+        { item: 2, verdict: 'unknown', quote: '' },
+      ] }),
+    }
     const answer = stand[purpose as keyof typeof stand]?.(sent) ?? fit
     return new Promise((resolve) =>
       setTimeout(

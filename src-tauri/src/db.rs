@@ -17,6 +17,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_init.sql"),
     include_str!("../migrations/0002_shared_analyses.sql"),
     include_str!("../migrations/0003_interviews.sql"),
+    include_str!("../migrations/0004_planning.sql"),
 ];
 
 pub type Row = Map<String, Json>;
@@ -565,6 +566,39 @@ mod tests {
             companies(&mut open(&backup).unwrap()),
             vec![json!("Replaced Inc")]
         );
+    }
+
+    #[test]
+    fn upgrading_then_restoring_keeps_the_application_and_its_plans() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("live.db");
+        {
+            let old = Connection::open(&path).unwrap();
+            for migration in &MIGRATIONS[..3] {
+                old.execute_batch(migration).unwrap();
+            }
+            old.pragma_update(None, "user_version", 3).unwrap();
+            old.execute_batch("INSERT INTO applications (company, role) VALUES ('Acme', 'Lead')")
+                .unwrap();
+        }
+        let mut conn = open(&path).unwrap();
+        let read = "SELECT company, next_action, due_on, questions_to_ask, preference_check FROM applications";
+        let initial = query(&mut conn, read, &[]).unwrap();
+        assert_eq!(initial[0]["company"], "Acme");
+        assert!(initial[0]["due_on"].is_null());
+        execute(
+            &mut conn,
+            "UPDATE applications SET next_action = 'Call', due_on = '2030-01-02',
+             questions_to_ask = 'Travel?', preference_check = '{}'",
+            &[],
+        )
+        .unwrap();
+        let before = query(&mut conn, read, &[]).unwrap();
+        let copy = dir.path().join("copy.db");
+        export(&conn, &path, &copy).unwrap();
+        execute(&mut conn, "DELETE FROM applications", &[]).unwrap();
+        import(&mut conn, &path, &copy).unwrap();
+        assert_eq!(query(&mut conn, read, &[]).unwrap(), before);
     }
 
     #[test]

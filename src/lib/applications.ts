@@ -17,6 +17,9 @@ export type Application = {
   referral: string | null
   cover_letter: number
   salary_note: string | null
+  next_action: string | null
+  due_on: string | null
+  questions_to_ask: string | null
   notes: string | null
   /** The CV version sent, if recorded. */
   cv_id: number | null
@@ -43,7 +46,7 @@ type EditableField = Exclude<keyof Application, 'id' | 'created_at'>
 type EditableEventField = Exclude<keyof AppEvent, 'id' | 'application_id'>
 
 const APPLICATION_COLUMNS =
-  'id, company, role, location, work_mode, url, channel, referral, cover_letter, salary_note, notes, cv_id, created_at'
+  'id, company, role, location, work_mode, url, channel, referral, cover_letter, salary_note, next_action, due_on, questions_to_ask, notes, cv_id, created_at'
 
 type FitRow = {
   application_id: number
@@ -151,6 +154,13 @@ export const updateApplication = (id: number, field: EditableField, value: Param
      SET ${field} = ?1, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
      WHERE id = ?2`,
     [value, id],
+  )
+
+export const completeAction = (id: number) =>
+  execute(
+    `UPDATE applications SET next_action = NULL, due_on = NULL,
+       updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?1`,
+    [id],
   )
 
 export const deleteApplication = (id: number) =>

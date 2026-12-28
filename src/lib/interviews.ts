@@ -15,12 +15,14 @@ export type StoredInterview = {
   content: Interview
 }
 
-/** Every practice interview, for whichever application, newest first. */
-export async function listInterviews(): Promise<StoredInterview[]> {
+/** Practice interviews, optionally for just one application, newest first. */
+export async function listInterviews(applicationId: number | null = null): Promise<StoredInterview[]> {
   const rows = await query<Omit<StoredInterview, 'content'> & { content_json: string }>(
     `SELECT i.id, i.application_id, a.created_at AS application_created_at, a.company, a.role,
             i.model, i.created_at, i.content_json
-     FROM interviews i JOIN applications a ON a.id = i.application_id ORDER BY i.id DESC`,
+     FROM interviews i JOIN applications a ON a.id = i.application_id
+     WHERE ?1 IS NULL OR i.application_id = ?1 ORDER BY i.id DESC`,
+    [applicationId],
   )
   return rows.flatMap(({ content_json, ...row }) => {
     const content = readInterview(content_json)

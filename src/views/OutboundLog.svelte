@@ -19,6 +19,7 @@
   invoke<Entry[]>('outbound_log').then((log) => (entries = log))
 
   const KNOWN: Record<string, TextKey> = {
+    preferences: 'purpose.preferences',
     fit: 'purpose.fit',
     skills: 'purpose.skills',
     posting: 'purpose.posting',
